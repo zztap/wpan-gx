@@ -449,6 +449,7 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .toolbar input:focus, .toolbar select:focus { border-color: var(--accent); }
   .list-count { font-size: 13px; color: var(--muted); margin-left: auto; }
   .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 8px 0 16px; font-size: 13px; color: var(--muted); }
+  .pager[hidden], .empty[hidden] { display: none; }
   .list-title { font-size: 13px; color: var(--muted); margin: 8px 2px 12px; }
   .card { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--card-radius); padding: 14px 16px; margin-bottom: 10px; transition: border-color .15s; box-shadow: var(--card-shadow); }
   .card:hover { border-color: var(--line-strong); }
