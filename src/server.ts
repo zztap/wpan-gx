@@ -220,6 +220,14 @@ const HOME_CSS = `.wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 6
   .pv-lock input { background: #000; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 9px 12px; outline: none; width: min(280px, 80%); text-align: center; }
   .pv-lock input:focus { border-color: var(--accent); }
   .pv-lock .err { color: var(--danger); font-size: 12px; min-height: 18px; margin-top: 10px; }
+  .modal-win { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .modal-body { padding: 20px 18px 22px; }
+  .modal-body .fname { font-size: 13px; color: var(--muted); word-break: break-all; margin-bottom: 12px; }
+  .modal-body .hint { color: var(--muted); font-size: 12px; margin: 8px 0 16px; }
+  .modal-body input { width: 100%; background: #000; border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 10px 12px; outline: none; }
+  .modal-body input:focus { border-color: var(--accent); }
+  .modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .modal-actions .btn { min-height: 36px; }
   @media (max-width: 640px) {
     .wrap { padding: 24px 14px 48px; }
     .header { flex-direction: column; align-items: stretch; }
@@ -267,8 +275,8 @@ async function renderHome(url?: URL): Promise<Response> {
           <button type="button" class="btn primary" onclick="copyLink('${f.id}')">复制链接</button>
           <a class="btn" href="/f/${f.id}?dl=1">下载</a>
           ${f.password
-            ? `<button type="button" class="btn" onclick="togglePw('${f.id}')" aria-label="查看密码">查看密码</button><button type="button" class="btn" onclick="setFilePassword('${f.id}', true)">改密码</button>`
-            : `<button type="button" class="btn" onclick="setFilePassword('${f.id}', false)">设密码</button>`}
+            ? `<button type="button" class="btn" onclick="togglePw('${f.id}')" aria-label="查看密码">查看密码</button><button type="button" class="btn" onclick="setFilePassword('${f.id}', true, event)">改密码</button>`
+            : `<button type="button" class="btn" onclick="setFilePassword('${f.id}', false, event)">设密码</button>`}
           <form method="post" action="/delete/${f.id}" class="del-form" onsubmit="return confirm('删除这个文件？')">
             <button class="btn danger" type="submit">删除</button>
           </form>
@@ -346,6 +354,23 @@ ${HOME_CSS}
       <button class="pv-close" type="button" onclick="closePreview()" aria-label="关闭预览">×</button>
     </div>
     <div class="pv-body" id="pv-body"></div>
+  </div>
+</div>
+<div id="pw-modal" class="pv-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="pw-modal-title">
+  <div class="modal-win">
+    <div class="pv-bar">
+      <span id="pw-modal-title">设置分享密码</span>
+      <button class="pv-close" type="button" id="pw-modal-close" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="fname" id="pw-modal-name"></div>
+      <input id="pw-modal-input" type="password" autocomplete="new-password" placeholder="输入分享密码" aria-label="分享密码">
+      <p class="hint" id="pw-modal-hint">设置后，打开分享链接需要先输入密码。留空并保存，或点「清除密码」，即可取消保护。</p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="pw-modal-clear" hidden>清除密码</button>
+        <button type="button" class="btn primary" id="pw-modal-save">保存</button>
+      </div>
+    </div>
   </div>
 </div>
 <script>
@@ -449,13 +474,45 @@ ${HOME_CSS}
     const el = document.getElementById('pw-' + id);
     el.hidden = !el.hidden;
   }
-  async function setFilePassword(id, has) {
-    const pw = prompt(has ? '输入新密码（留空 = 取消密码）：' : '给这个文件设置分享密码：');
-    if (pw === null) return;
-    const r = await fetch('/set-file-password/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
-    if (r.ok) { showToast('密码已更新'); setTimeout(() => location.reload(), 500); }
+  const pwModal = document.getElementById('pw-modal');
+  const pwInput = document.getElementById('pw-modal-input');
+  const pwClear = document.getElementById('pw-modal-clear');
+  let pwModalId = '';
+  let pwModalHas = false;
+  let pwModalOpener = null;
+  function closePwModal() {
+    pwModal.style.display = 'none';
+    pwInput.value = '';
+    if (pwModalOpener && typeof pwModalOpener.focus === 'function') pwModalOpener.focus();
+    pwModalOpener = null;
+  }
+  function setFilePassword(id, has, ev) {
+    pwModalId = id;
+    pwModalHas = has;
+    pwModalOpener = ev && ev.currentTarget ? ev.currentTarget : document.activeElement;
+    const card = document.querySelector('[data-id="' + id + '"]');
+    const name = card ? card.querySelector('.fname').textContent : '';
+    document.getElementById('pw-modal-title').textContent = has ? '修改分享密码' : '设置分享密码';
+    document.getElementById('pw-modal-name').textContent = name;
+    document.getElementById('pw-modal-hint').textContent = has
+      ? '输入新密码后保存。留空并保存，或点「清除密码」，即可取消保护。'
+      : '设置后，打开分享链接需要先输入密码。';
+    pwClear.hidden = !has;
+    pwInput.value = '';
+    pwModal.style.display = 'flex';
+    pwInput.focus();
+  }
+  async function submitFilePassword(pw) {
+    const r = await fetch('/set-file-password/' + pwModalId, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+    if (r.ok) { closePwModal(); showToast(pw ? '密码已更新' : '已取消密码保护'); setTimeout(() => location.reload(), 500); }
     else showToast('设置失败');
   }
+  document.getElementById('pw-modal-save').addEventListener('click', () => submitFilePassword(pwInput.value.trim()));
+  document.getElementById('pw-modal-clear').addEventListener('click', () => submitFilePassword(''));
+  document.getElementById('pw-modal-close').addEventListener('click', closePwModal);
+  pwModal.addEventListener('click', (e) => { if (e.target.id === 'pw-modal') closePwModal(); });
+  pwInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submitFilePassword(pwInput.value.trim()); } });
+
   function preview(id, tag) {
     const card = document.querySelector('[data-id="' + id + '"]');
     document.getElementById('pv-title').textContent = card ? card.querySelector('.fname').textContent : '预览';
@@ -498,7 +555,11 @@ ${HOME_CSS}
     document.getElementById('pv-body').innerHTML = '';
   }
   document.getElementById('preview').addEventListener('click', (e) => { if (e.target.id === 'preview') closePreview(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.getElementById('preview').style.display !== 'none') closePreview(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (pwModal.style.display !== 'none') { closePwModal(); return; }
+    if (document.getElementById('preview').style.display !== 'none') closePreview();
+  });
 </script>
 </body>
 </html>`;
