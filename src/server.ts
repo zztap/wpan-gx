@@ -137,6 +137,10 @@ function isAuthed(req: Request): boolean {
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
+// RFC 5987 filename*：encodeURIComponent 不会编码 '()* ，而这些不属于 attr-char，再转义一次
+function encodeFilename(s: string): string {
+  return encodeURIComponent(s).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
+}
 
 function fmtSize(n: number): string {
   if (n < 1024) return n + " B";
@@ -1284,7 +1288,7 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
   if (!inline && !new URL(req.url).searchParams.has("dl")) return renderSharePage(id, f, req);
   const total = Number(f.size);
   // /f/ 是下载（attachment），/view/ 是预览（inline，浏览器直接打开）
-  const disposition = `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`;
+  const disposition = `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeFilename(f.name)}`;
   // 视频预览要能拖进度条，浏览器会发 Range 请求，只返回请求的那一段
   const range = req.headers.get("range");
   const m = range?.match(/^bytes=(\d*)-(\d*)$/);
