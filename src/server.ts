@@ -28,6 +28,30 @@ await sql`
 // 旧版明文或无盐 SHA256 仍能验证，验证成功后自动升级为哈希，不用手动迁移。
 await sql`ALTER TABLE file_meta ADD COLUMN IF NOT EXISTS password TEXT`;
 
+await sql`
+  CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+`;
+await sql`ALTER TABLE file_meta ADD COLUMN IF NOT EXISTS folder_id TEXT`;
+await sql`CREATE INDEX IF NOT EXISTS file_meta_folder_id_idx ON file_meta (folder_id)`;
+const fkRows = (await sql`
+  SELECT 1 AS ok FROM pg_constraint WHERE conname = 'file_meta_folder_id_fkey'
+`) as { ok: number }[];
+if (fkRows.length === 0) {
+  await sql.unsafe(
+    "ALTER TABLE file_meta ADD CONSTRAINT file_meta_folder_id_fkey FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL",
+  );
+}
+const folderCount = (await sql`SELECT count(*)::int AS n FROM folders`) as { n: number }[];
+if ((folderCount[0]?.n ?? 0) === 0) {
+  await sql`INSERT INTO folders (id, name) VALUES ('docs', '文档')`;
+  await sql`INSERT INTO folders (id, name) VALUES ('video', '视频')`;
+  await sql`INSERT INTO folders (id, name) VALUES ('shots', '截图')`;
+}
+
 function sha256Hex(s: string): string {
   return new Bun.CryptoHasher("sha256").update(s).digest("hex");
 }
@@ -170,9 +194,54 @@ function fileKind(name: string): { kind: string; label: string; cls: string } {
   if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return { kind: "ZIP", label: "压缩包", cls: "zip" };
   if (["pdf"].includes(ext)) return { kind: "PDF", label: "PDF", cls: "pdf" };
   if (["doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md"].includes(ext)) return { kind: "DOC", label: "文档", cls: "doc" };
+  if (["htm", "html"].includes(ext)) return { kind: "WEB", label: "网页", cls: "web" };
   if (["exe", "msi", "dmg", "apk"].includes(ext)) return { kind: "APP", label: "应用", cls: "app" };
   return { kind: "BIN", label: "文件", cls: "gen" };
 }
+
+const FOLDER_HINTS: Record<string, string> = { docs: "Doc / PDF", video: "MP4", shots: "HTM / PNG" };
+
+function folderIdByExt(name: string): string | null {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["doc", "docx", "pdf"].includes(ext)) return "docs";
+  if (ext === "mp4") return "video";
+  if (["htm", "html", "png"].includes(ext)) return "shots";
+  return null;
+}
+
+function normalizeFolderName(raw: unknown): string | null {
+  const name = typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
+  if (!name || name.length > 40) return null;
+  return name;
+}
+
+function isFolderId(id: string): boolean {
+  return /^[a-zA-Z0-9]{1,32}$/.test(id);
+}
+
+async function existingFolderId(id: string | null | undefined): Promise<string | null> {
+  if (!id || !isFolderId(id)) return null;
+  const rows = (await sql`SELECT id FROM folders WHERE id = ${id}`) as { id: string }[];
+  return rows[0]?.id ?? null;
+}
+
+async function resolveUploadFolder(requested: unknown, fileName: string): Promise<string | null> {
+  const raw = typeof requested === "string" ? requested.trim() : "";
+  if (!raw || raw === "auto") return existingFolderId(folderIdByExt(fileName));
+  if (raw === "uncat") return null;
+  return existingFolderId(raw);
+}
+
+type FolderRow = { id: string; name: string; created_at: string };
+
+async function listFolders(): Promise<FolderRow[]> {
+  return (await sql`
+    SELECT id, name, created_at FROM folders ORDER BY created_at ASC, name ASC
+  `) as FolderRow[];
+}
+
+const ICON_RENAME = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+const ICON_DELETE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>`;
 
 // 全站共用的干净深黑主题：近纯黑背景、中性灰文字/边框、淡蓝强调，不用等宽字体和发光效果
 const THEME_CSS = `:root, html[data-theme="dark"] {
@@ -341,11 +410,11 @@ input:focus { border-color: var(--accent); }
 `;
 
 
-const HOME_CSS = `.wrap { max-width: 880px; margin: 0 auto; padding: 8px 20px 64px; }
+const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 64px; }
   .site-header { padding: 40px 20px 52px; }
   html[data-theme="light"] .site-header { background: var(--header-gradient); color: var(--header-fg); }
   html[data-theme="dark"] .site-header { background: transparent; padding: 40px 20px 8px; }
-  .header-inner { max-width: 880px; margin: 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .header-inner { max-width: 1080px; margin: 0 auto; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
   .header-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding-top: 2px; }
   h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; color: var(--header-fg); }
   .tagline { color: var(--header-muted); font-size: 14px; margin-top: 4px; }
@@ -465,6 +534,97 @@ const HOME_CSS = `.wrap { max-width: 880px; margin: 0 auto; padding: 8px 20px 64
     .toolbar { flex-direction: column; align-items: stretch; }
     .toolbar .list-count { margin-left: 0; }
     .toolbar input[type="search"], .toolbar select { width: 100%; }
+    .upload-target { align-items: stretch; flex-direction: column; }
+    .upload-target select { width: 100%; min-width: 0; }
+    .actions .move-select { width: 100%; max-width: none; min-height: 36px; }
+  }
+  .upload-block {
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--card-radius);
+    background: var(--panel);
+    margin-bottom: 16px;
+    box-shadow: var(--card-shadow);
+    overflow: hidden;
+  }
+  .upload-block #drop { border: 0; margin-bottom: 0; box-shadow: none; border-radius: 0; }
+  .upload-block:has(#drop:hover),
+  .upload-block:has(#drop.over),
+  .upload-block:has(#drop:focus-visible) { border-color: var(--accent); }
+  .upload-target {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+    padding: 12px 16px; border-top: 1px solid var(--line);
+    background: var(--panel); font-size: 13px; color: var(--muted);
+  }
+  .upload-target .lbl { flex-shrink: 0; }
+  .upload-target select {
+    background: var(--input-bg); border: 1px solid var(--line); border-radius: 8px;
+    color: var(--text); padding: 6px 10px; outline: none; font: inherit; min-width: 160px;
+  }
+  .upload-target select:focus { border-color: var(--accent); }
+  .upload-target .map-hint { color: var(--faint); font-size: 12px; flex: 1 1 240px; line-height: 1.5; }
+  .workspace { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .folders, .files { min-width: 0; }
+  .folders {
+    position: sticky; top: 16px; border: 1px solid var(--line); border-radius: var(--card-radius);
+    background: var(--panel); box-shadow: var(--card-shadow); padding: 12px 8px 12px;
+  }
+  .folders-head { font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 10px 10px; }
+  .folders-scroll { display: contents; }
+  .folder-list { display: flex; flex-direction: column; gap: 2px; }
+  .folder-sep { height: 1px; background: var(--line); margin: 8px 8px; }
+  .folder-item { display: flex; align-items: center; gap: 0; border-radius: 8px; }
+  .folder-item.is-active { background: var(--accent-dim); }
+  .folder-main {
+    flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto;
+    column-gap: 8px; align-items: center; border: 0; background: transparent; color: var(--text);
+    text-align: left; padding: 7px 8px 7px 10px; border-radius: 8px; cursor: pointer;
+  }
+  .folder-name { grid-column: 1; grid-row: 1; font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .folder-ext { grid-column: 1; grid-row: 2; font-size: 11px; color: var(--faint); line-height: 1.3; }
+  .folder-count { grid-column: 2; grid-row: 1 / span 2; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .folder-item.is-active .folder-name,
+  .folder-item.is-active .folder-count { color: var(--accent); }
+  .folder-actions { display: flex; flex-shrink: 0; padding-right: 4px; gap: 0; }
+  .icon-btn {
+    width: 26px; height: 26px; border: 0; background: transparent; color: var(--faint); border-radius: 6px;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .icon-btn:hover { color: var(--text); background: var(--btn-hover); }
+  .icon-btn.danger:hover { color: var(--danger); background: var(--danger-dim); }
+  .icon-btn svg { width: 14px; height: 14px; display: block; }
+  .new-folder-btn { width: 100%; margin-top: 10px; border-style: dashed; color: var(--muted); background: transparent; }
+  .new-folder-btn:hover { color: var(--text); border-color: var(--accent); background: var(--accent-dim); }
+  .folder-selected-bar { display: none; }
+  .move-select {
+    display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--panel-2);
+    border-radius: 7px; padding: 7px 8px; font-size: 13px; line-height: 1.3; cursor: pointer; color: var(--text);
+    max-width: 128px;
+  }
+  .move-select:hover { border-color: var(--line-strong); background: var(--btn-hover); }
+  .move-select:focus { outline: none; border-color: var(--accent); }
+  .tag.web { color: #a8c8bc; border-color: #2c3a36; background: #101614; }
+  html[data-theme="light"] .tag.web { color: #3d5a52; border-color: #cfe0da; background: #eef6f3; }
+  .modal-body .hint strong { color: var(--text); font-weight: 600; }
+  @media (max-width: 800px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); }
+    .folders { position: static; padding: 12px 10px; min-width: 0; }
+    .folders-head { padding: 0 4px 8px; }
+    .folders-scroll { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
+    .folder-list { display: contents; }
+    .folder-sep { display: none; }
+    .folder-item { flex: 0 0 auto; border: 1px solid var(--line); background: var(--panel-2); border-radius: 999px; }
+    .folder-item.is-active { border-color: var(--accent); background: var(--accent-dim); }
+    .folder-main { display: flex; flex-wrap: nowrap; gap: 8px; padding: 6px 12px; align-items: center; }
+    .folder-ext { display: none; }
+    .folder-count { margin: 0; }
+    .folder-actions { display: none; }
+    .new-folder-btn { width: auto; margin-top: 0; flex: 0 0 auto; border-radius: 999px; white-space: nowrap; padding: 6px 12px; }
+    .folder-selected-bar {
+      display: none; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+      padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted);
+    }
+    .folder-selected-bar.is-on { display: flex; }
+    .folder-selected-bar .sel-name { color: var(--text); font-weight: 600; margin-right: auto; }
   }
 `;
 
@@ -529,12 +689,28 @@ const THEME_SWITCH_SCRIPT = `<script>
 
 
 
-type FileRow = { id: string; name: string; mime: string; size: number; created_at: string; password: string | null };
+type FileRow = { id: string; name: string; mime: string; size: number; created_at: string; password: string | null; folder_id: string | null };
 
 async function listFiles(): Promise<FileRow[]> {
   return (await sql`
-    SELECT id, name, mime, size, created_at, password FROM file_meta ORDER BY created_at DESC
+    SELECT id, name, mime, size, created_at, password, folder_id FROM file_meta ORDER BY created_at DESC
   `) as FileRow[];
+}
+
+function folderItemHtml(id: string, name: string, count: number): string {
+  const hint = FOLDER_HINTS[id];
+  const hintHtml = hint ? `<span class="folder-ext">${esc(hint)}</span>` : "";
+  return `<div class="folder-item" data-folder="${esc(id)}" data-custom="1">
+            <button type="button" class="folder-main">
+              <span class="folder-name">${esc(name)}</span>
+              ${hintHtml}
+              <span class="folder-count" data-count-for="${esc(id)}">${count}</span>
+            </button>
+            <div class="folder-actions">
+              <button type="button" class="icon-btn" data-act="rename" aria-label="重命名 ${esc(name)}" title="重命名">${ICON_RENAME}</button>
+              <button type="button" class="icon-btn danger" data-act="delete" aria-label="删除 ${esc(name)}" title="删除">${ICON_DELETE}</button>
+            </div>
+          </div>`;
 }
 
 async function renderHome(req: Request): Promise<Response> {
@@ -542,19 +718,29 @@ async function renderHome(req: Request): Promise<Response> {
   const csrf = getCsrfToken(req).token;
   const pwErr = url.searchParams.has("pwerr");
   const files = await listFiles();
+  const folders = await listFolders();
+  const folderNames = new Map(folders.map((f) => [f.id, f.name]));
+  const counts: Record<string, number> = { all: files.length, uncat: 0 };
+  for (const f of folders) counts[f.id] = 0;
+  for (const f of files) {
+    const fid = f.folder_id && folderNames.has(f.folder_id) ? f.folder_id : "uncat";
+    counts[fid] = (counts[fid] || 0) + 1;
+  }
   const total = files.reduce((s, f) => s + Number(f.size), 0);
   // 用量条按约 10GB 做视觉参考（免费档出站流量额度），不是桶容量上限
   const usagePct = Math.min(100, Math.round((total / (10 * 1024 * 1024 * 1024)) * 100));
   const cards = files
     .map((f) => {
       const k = fileKind(f.name);
-      // 图片/视频/音频/PDF/文本可以在页面里直接预览
-      const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.kind) || f.mime.startsWith("text/");
-      return `<div class="card" data-id="${f.id}" data-locked="${f.password ? "1" : "0"}" data-name="${esc(f.name)}" data-kind="${k.kind}">
+      const folderId = f.folder_id && folderNames.has(f.folder_id) ? f.folder_id : "uncat";
+      const folderLabel = folderId === "uncat" ? "未分类" : folderNames.get(folderId)!;
+      // 图片/视频/音频/PDF/文本可以在页面里直接预览；网页用文本预览，避免同域执行上传的 HTML
+      const canPreview = ["IMG", "VID", "AUD", "PDF", "WEB"].includes(k.kind) || f.mime.startsWith("text/");
+      return `<div class="card" data-id="${f.id}" data-folder="${esc(folderId)}" data-locked="${f.password ? "1" : "0"}" data-name="${esc(f.name)}" data-kind="${k.kind}">
         <div class="tag ${k.cls}">${k.label}</div>
         <div class="meta">
           <div class="fname" title="${esc(f.name)}">${esc(f.name)}</div>
-          <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}${f.password ? " · 有密码" : ""}</div>
+          <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}${f.password ? " · 有密码" : ""}<span class="folder-mark"> · ${esc(folderLabel)}</span></div>
         </div>
         <div class="actions">
           ${canPreview ? `<button type="button" class="btn" onclick="preview('${f.id}','${k.kind}')">预览</button>` : ""}
@@ -563,6 +749,7 @@ async function renderHome(req: Request): Promise<Response> {
           ${f.password
             ? `<button type="button" class="btn" onclick="setFilePassword('${f.id}', true, event)">改密码</button>`
             : `<button type="button" class="btn" onclick="setFilePassword('${f.id}', false, event)">设密码</button>`}
+          <select class="move-select" aria-label="移动 ${esc(f.name)} 到文件夹"></select>
           <form method="post" action="/delete/${f.id}" class="del-form" onsubmit="return confirm('删除这个文件？')">
             <input type="hidden" name="csrf" value="${csrf}">
             <button class="btn danger" type="submit">删除</button>
@@ -605,13 +792,20 @@ ${HOME_CSS}
     <div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${usagePct}%"></div></div>
   </div>
 
-  <div id="drop" role="button" tabindex="0" aria-label="上传一个或多个文件，拖到这里或按回车选择">
-    <div class="icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
+  <div class="upload-block">
+    <div id="drop" role="button" tabindex="0" aria-label="上传一个或多个文件，拖到这里或按回车选择">
+      <div class="icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
+      </div>
+      <div class="big">把文件拖到这里，或点击选择</div>
+      <div class="small">可一次选择多个文件 · 单个文件上限 1GB（建议 100MB 以内，传得更快更稳）· 上传后自动生成分享链接</div>
+      <input id="file" type="file" multiple hidden>
     </div>
-    <div class="big">把文件拖到这里，或点击选择</div>
-    <div class="small">可一次选择多个文件 · 单个文件上限 1GB（建议 100MB 以内，传得更快更稳）· 上传后自动生成分享链接</div>
-    <input id="file" type="file" multiple hidden>
+    <div class="upload-target">
+      <span class="lbl" id="upload-target-label">上传后归入</span>
+      <select id="upload-folder" aria-labelledby="upload-target-label"></select>
+      <span class="map-hint">doc / pdf → 文档 · mp4 → 视频 · htm / png → 截图 · 其他 → 未分类</span>
+    </div>
   </div>
 
   <div id="uploads" class="uploads" hidden></div>
@@ -631,36 +825,63 @@ ${HOME_CSS}
     ${pwErr ? `<div class="pwrow err">当前密码不对，未修改</div>` : ""}
   </details>
 
-  ${files.length === 0 ? `
-  <div class="empty">
-    <div class="big">还没有文件</div>
-    <div>把文件拖到上面，或点击选择上传</div>
-  </div>` : `
-  <div class="toolbar">
-    <input type="search" id="q" placeholder="搜索文件名" aria-label="搜索文件名">
-    <select id="kind" aria-label="按类型筛选">
-      <option value="">全部类型</option>
-      <option value="IMG">图片</option>
-      <option value="VID">视频</option>
-      <option value="AUD">音频</option>
-      <option value="PDF">PDF</option>
-      <option value="DOC">文档</option>
-      <option value="ZIP">压缩包</option>
-      <option value="APP">应用</option>
-      <option value="BIN">其他</option>
-    </select>
-    <span id="list-count" class="list-count"></span>
+  <div class="workspace">
+    <aside class="folders" aria-label="文件夹">
+      <div class="folders-head">文件夹</div>
+      <div class="folders-scroll">
+        <nav class="folder-list" id="folder-list">
+          <div class="folder-item is-active" data-folder="all">
+            <button type="button" class="folder-main">
+              <span class="folder-name">全部</span>
+              <span class="folder-count" data-count-for="all">${counts.all || 0}</span>
+            </button>
+          </div>
+          <div class="folder-item" data-folder="uncat">
+            <button type="button" class="folder-main">
+              <span class="folder-name">未分类</span>
+              <span class="folder-count" data-count-for="uncat">${counts.uncat || 0}</span>
+            </button>
+          </div>
+          <div class="folder-sep" role="separator"></div>
+          ${folders.map((f) => folderItemHtml(f.id, f.name, counts[f.id] || 0)).join("")}
+        </nav>
+        <button type="button" class="btn new-folder-btn" id="new-folder-btn">+ 新建文件夹</button>
+      </div>
+      <div class="folder-selected-bar" id="folder-selected-bar" hidden>
+        <span class="sel-name" id="sel-bar-name"></span>
+        <button type="button" class="btn" id="sel-bar-rename">重命名</button>
+        <button type="button" class="btn danger" id="sel-bar-delete">删除</button>
+      </div>
+    </aside>
+    <section class="files" aria-label="文件列表">
+      <div class="toolbar">
+        <input type="search" id="q" placeholder="搜索文件名" aria-label="搜索文件名">
+        <select id="kind" aria-label="按类型筛选">
+          <option value="">全部类型</option>
+          <option value="IMG">图片</option>
+          <option value="VID">视频</option>
+          <option value="AUD">音频</option>
+          <option value="PDF">PDF</option>
+          <option value="DOC">文档</option>
+          <option value="WEB">网页</option>
+          <option value="ZIP">压缩包</option>
+          <option value="APP">应用</option>
+          <option value="BIN">其他</option>
+        </select>
+        <span id="list-count" class="list-count"></span>
+      </div>
+      <div id="file-list">${cards}</div>
+      <div class="empty" id="filter-empty"${files.length === 0 ? "" : " hidden"}>
+        <div class="big" id="filter-empty-title">${files.length === 0 ? "还没有文件" : "没有符合条件的文件"}</div>
+        <div id="filter-empty-sub">${files.length === 0 ? "把文件拖到上面，或点击选择上传" : "试试改一下搜索词或类型筛选"}</div>
+      </div>
+      <div class="pager" id="pager" hidden>
+        <button type="button" class="btn" id="prev-page">上一页</button>
+        <span id="page-info"></span>
+        <button type="button" class="btn" id="next-page">下一页</button>
+      </div>
+    </section>
   </div>
-  <div id="file-list">${cards}</div>
-  <div class="empty" id="filter-empty" hidden>
-    <div class="big">没有符合条件的文件</div>
-    <div>试试改一下搜索词或类型筛选</div>
-  </div>
-  <div class="pager" id="pager" hidden>
-    <button type="button" class="btn" id="prev-page">上一页</button>
-    <span id="page-info"></span>
-    <button type="button" class="btn" id="next-page">下一页</button>
-  </div>`}
 
   <footer>知道链接的人都能上传和下载，请不要公开网址。<br>免费档每月下载流量 10GB，超出后当月暂停、下月恢复。</footer>
 </div>
@@ -687,6 +908,38 @@ ${HOME_CSS}
       <div class="modal-actions">
         <button type="button" class="btn" id="pw-modal-clear" hidden>清除密码</button>
         <button type="button" class="btn primary" id="pw-modal-save">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="del-folder-modal" class="pv-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="del-folder-title">
+  <div class="modal-win">
+    <div class="pv-bar">
+      <span id="del-folder-title">删除文件夹</span>
+      <button class="pv-close" type="button" id="del-folder-close" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="fname" id="del-folder-name"></div>
+      <p class="hint" id="del-folder-hint"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="del-folder-cancel">取消</button>
+        <button type="button" class="btn danger" id="del-folder-confirm">删除文件夹</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="name-folder-modal" class="pv-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="name-folder-title">
+  <div class="modal-win">
+    <div class="pv-bar">
+      <span id="name-folder-title">新建文件夹</span>
+      <button class="pv-close" type="button" id="name-folder-close" aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <input id="name-folder-input" type="text" maxlength="40" placeholder="文件夹名称" aria-label="文件夹名称">
+      <p class="hint">名称会显示在左侧列表里，之后还可以改。</p>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="name-folder-cancel">取消</button>
+        <button type="button" class="btn primary" id="name-folder-save">保存</button>
       </div>
     </div>
   </div>
@@ -753,11 +1006,12 @@ ${HOME_CSS}
     item.setProgress(0);
     try {
       // 直传桶：先向服务器要临时通行证，再把文件直接传进桶，绕开平台 60 秒限制
+      const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
       const r = await api('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) });
       if (!r.ok) throw new Error('url');
       const { id, url } = await r.json();
       await putDirect(url, file, (p) => item.setProgress(p));
-      const c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size }) });
+      const c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size, folder_id }) });
       if (!c.ok) throw new Error('登记失败');
     } catch (e) {
       // 直传不行（比如桶不允许浏览器直传）就走服务器转发
@@ -783,6 +1037,7 @@ ${HOME_CSS}
       xhr.open('POST', '/upload');
       xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
       xhr.setRequestHeader('x-file-type', file.type || 'application/octet-stream');
+      xhr.setRequestHeader('x-folder-id', (document.getElementById('upload-folder')?.value) || 'auto');
       xhr.setRequestHeader('x-csrf-token', csrfToken);
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100));
@@ -902,41 +1157,129 @@ ${HOME_CSS}
   document.getElementById('preview').addEventListener('click', (e) => { if (e.target.id === 'preview') closePreview(); });
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    const delF = document.getElementById('del-folder-modal');
+    const nameF = document.getElementById('name-folder-modal');
+    if (delF && delF.style.display !== 'none') { delF.style.display = 'none'; return; }
+    if (nameF && nameF.style.display !== 'none') { nameF.style.display = 'none'; return; }
     if (pwModal.style.display !== 'none') { closePwModal(); return; }
     if (document.getElementById('preview').style.display !== 'none') closePreview();
   });
-  (function initList() {
+  (function initFoldersAndList() {
     const list = document.getElementById('file-list');
-    if (!list) return;
     const q = document.getElementById('q');
     const kind = document.getElementById('kind');
     const count = document.getElementById('list-count');
     const empty = document.getElementById('filter-empty');
+    const emptyTitle = document.getElementById('filter-empty-title');
+    const emptySub = document.getElementById('filter-empty-sub');
     const pager = document.getElementById('pager');
     const pageInfo = document.getElementById('page-info');
     const prev = document.getElementById('prev-page');
     const next = document.getElementById('next-page');
+    const uploadSelect = document.getElementById('upload-folder');
+    const folderList = document.getElementById('folder-list');
+    const selBar = document.getElementById('folder-selected-bar');
+    const selBarName = document.getElementById('sel-bar-name');
     const PAGE_SIZE = 20;
     let page = 1;
+    let currentFolder = 'all';
+    const SYSTEM = { all: 1, uncat: 1 };
+
+    function folderName(id) {
+      if (id === 'all') return '全部';
+      if (id === 'uncat') return '未分类';
+      const el = document.querySelector('.folder-item[data-folder="' + CSS.escape(id) + '"] .folder-name');
+      return el ? el.textContent.trim() : id;
+    }
+    function customFolders() {
+      return Array.from(document.querySelectorAll(".folder-item[data-custom='1']")).map(function (el) {
+        return { id: el.dataset.folder, name: el.querySelector('.folder-name').textContent.trim() };
+      });
+    }
+    function refreshUploadOptions(keep) {
+      if (!uploadSelect) return;
+      const cur = keep !== undefined ? keep : uploadSelect.value;
+      const options = [['auto', '自动（按扩展名）'], ['uncat', '未分类']].concat(customFolders().map(function (f) { return [f.id, f.name]; }));
+      uploadSelect.innerHTML = options.map(function (pair) {
+        return '<option value="' + pair[0] + '"></option>';
+      }).join('');
+      Array.from(uploadSelect.options).forEach(function (opt, i) { opt.textContent = options[i][1]; });
+      uploadSelect.value = options.some(function (pair) { return pair[0] === cur; }) ? cur : 'auto';
+    }
+    function fillMoveSelect(sel, current) {
+      const opts = [['uncat', '未分类']].concat(customFolders().map(function (f) { return [f.id, f.name]; }));
+      sel.innerHTML = '<option value="" selected hidden>移动到…</option>' + opts.filter(function (pair) {
+        return pair[0] !== current;
+      }).map(function (pair) {
+        return '<option value="' + pair[0] + '"></option>';
+      }).join('');
+      const visible = opts.filter(function (pair) { return pair[0] !== current; });
+      Array.from(sel.options).forEach(function (opt, i) {
+        if (i === 0) return;
+        opt.textContent = visible[i - 1][1];
+      });
+      sel.value = '';
+    }
+    function refreshAllMoveSelects() {
+      if (!list) return;
+      list.querySelectorAll('.card').forEach(function (card) {
+        const sel = card.querySelector('.move-select');
+        if (sel) fillMoveSelect(sel, card.dataset.folder);
+      });
+    }
+    function recount() {
+      const cards = list ? Array.from(list.querySelectorAll('.card')) : [];
+      const map = { all: cards.length };
+      cards.forEach(function (c) {
+        const id = c.dataset.folder || 'uncat';
+        map[id] = (map[id] || 0) + 1;
+      });
+      document.querySelectorAll('[data-count-for]').forEach(function (el) {
+        el.textContent = String(map[el.getAttribute('data-count-for')] || 0);
+      });
+      return map;
+    }
     function apply() {
+      if (!list || !q || !kind || !count || !empty || !pager) return;
       const needle = (q.value || '').trim().toLowerCase();
       const k = kind.value;
       const cards = Array.from(list.querySelectorAll('.card'));
-      const matched = cards.filter((c) => {
+      const matched = cards.filter(function (c) {
         const name = (c.getAttribute('data-name') || '').toLowerCase();
         const ck = c.getAttribute('data-kind') || '';
-        return (!needle || name.includes(needle)) && (!k || ck === k);
+        const cf = c.getAttribute('data-folder') || 'uncat';
+        const inFolder = currentFolder === 'all' || cf === currentFolder;
+        return inFolder && (!needle || name.includes(needle)) && (!k || ck === k);
       });
       const pages = Math.max(1, Math.ceil(matched.length / PAGE_SIZE));
       if (page > pages) page = pages;
       if (page < 1) page = 1;
-      cards.forEach((c) => { c.style.display = 'none'; });
+      cards.forEach(function (c) {
+        c.style.display = 'none';
+        const mark = c.querySelector('.folder-mark');
+        if (mark) mark.style.display = currentFolder === 'all' ? '' : 'none';
+      });
       const start = (page - 1) * PAGE_SIZE;
-      matched.slice(start, start + PAGE_SIZE).forEach((c) => { c.style.display = ''; });
+      matched.slice(start, start + PAGE_SIZE).forEach(function (c) { c.style.display = ''; });
       empty.hidden = matched.length !== 0;
+      if (emptyTitle && emptySub) {
+        if (cards.length === 0) {
+          emptyTitle.textContent = '还没有文件';
+          emptySub.textContent = '把文件拖到上面，或点击选择上传';
+        } else if (matched.length === 0 && currentFolder !== 'all' && !needle && !k) {
+          emptyTitle.textContent = '这个文件夹还没有文件';
+          emptySub.textContent = '可以把文件移过来，或上传时选这个文件夹';
+        } else {
+          emptyTitle.textContent = '没有符合条件的文件';
+          emptySub.textContent = '试试改一下搜索词或类型筛选';
+        }
+      }
+      const totalInFolder = currentFolder === 'all' ? cards.length : cards.filter(function (c) {
+        return (c.getAttribute('data-folder') || 'uncat') === currentFolder;
+      }).length;
       count.textContent = (needle || k)
-        ? ('显示 ' + matched.length + ' / 共 ' + cards.length + ' 个')
-        : ('共 ' + cards.length + ' 个');
+        ? ('显示 ' + matched.length + ' / 共 ' + totalInFolder + ' 个')
+        : ('共 ' + matched.length + ' 个');
       const needPager = matched.length > PAGE_SIZE;
       pager.hidden = !needPager;
       if (needPager) {
@@ -945,11 +1288,203 @@ ${HOME_CSS}
         next.disabled = page >= pages;
       }
     }
-    q.addEventListener('input', () => { page = 1; apply(); });
-    kind.addEventListener('change', () => { page = 1; apply(); });
-    prev.addEventListener('click', () => { page--; apply(); });
-    next.addEventListener('click', () => { page++; apply(); });
-    apply();
+    function selectFolder(id, syncUpload) {
+      currentFolder = id;
+      document.querySelectorAll('.folder-item').forEach(function (el) {
+        el.classList.toggle('is-active', el.dataset.folder === id);
+      });
+      const custom = !!document.querySelector('.folder-item[data-folder="' + CSS.escape(id) + '"][data-custom="1"]');
+      if (custom) {
+        selBar.hidden = false;
+        selBar.classList.add('is-on');
+        selBarName.textContent = '已选「' + folderName(id) + '」';
+      } else {
+        selBar.hidden = true;
+        selBar.classList.remove('is-on');
+      }
+      if (syncUpload && uploadSelect) uploadSelect.value = id === 'all' ? 'auto' : id;
+      page = 1;
+      apply();
+    }
+
+    const delModal = document.getElementById('del-folder-modal');
+    let pendingDelete = null;
+    function openDelete(id) {
+      pendingDelete = id;
+      const n = recount()[id] || 0;
+      document.getElementById('del-folder-name').textContent = folderName(id);
+      document.getElementById('del-folder-hint').innerHTML = '删除后，该文件夹里的 <strong>' + n + '</strong> 个文件会移到「未分类」，文件本身不会被删除。此操作不可撤销。';
+      delModal.style.display = 'flex';
+    }
+    function closeDelete() { delModal.style.display = 'none'; pendingDelete = null; }
+    document.getElementById('del-folder-close').addEventListener('click', closeDelete);
+    document.getElementById('del-folder-cancel').addEventListener('click', closeDelete);
+    delModal.addEventListener('click', function (e) { if (e.target === delModal) closeDelete(); });
+    document.getElementById('del-folder-confirm').addEventListener('click', async function () {
+      if (!pendingDelete) return;
+      const id = pendingDelete;
+      const r = await api('/delete-folder/' + encodeURIComponent(id), { method: 'POST' });
+      if (!r.ok) {
+        let msg = '删除失败';
+        try { msg = (await r.json()).error || msg; } catch (e) {}
+        showToast(msg);
+        return;
+      }
+      if (list) list.querySelectorAll('.card[data-folder="' + CSS.escape(id) + '"]').forEach(function (card) {
+        card.dataset.folder = 'uncat';
+        const mark = card.querySelector('.folder-mark');
+        if (mark) mark.textContent = ' · 未分类';
+      });
+      const item = document.querySelector('.folder-item[data-folder="' + CSS.escape(id) + '"]');
+      if (item) item.remove();
+      closeDelete();
+      refreshUploadOptions(uploadSelect && uploadSelect.value === id ? 'auto' : undefined);
+      refreshAllMoveSelects();
+      recount();
+      selectFolder(currentFolder === id ? 'uncat' : currentFolder, false);
+      showToast('文件夹已删除，文件已移到「未分类」');
+    });
+
+    const nameModal = document.getElementById('name-folder-modal');
+    const nameInput = document.getElementById('name-folder-input');
+    const nameTitle = document.getElementById('name-folder-title');
+    let renameId = null;
+    function openCreate() {
+      renameId = null;
+      nameTitle.textContent = '新建文件夹';
+      nameInput.value = '';
+      nameModal.style.display = 'flex';
+      setTimeout(function () { nameInput.focus(); }, 30);
+    }
+    function openRename(id) {
+      renameId = id;
+      nameTitle.textContent = '重命名文件夹';
+      nameInput.value = folderName(id);
+      nameModal.style.display = 'flex';
+      setTimeout(function () { nameInput.focus(); nameInput.select(); }, 30);
+    }
+    function closeName() { nameModal.style.display = 'none'; renameId = null; }
+    document.getElementById('new-folder-btn').addEventListener('click', openCreate);
+    document.getElementById('sel-bar-rename').addEventListener('click', function () {
+      if (currentFolder && !SYSTEM[currentFolder]) openRename(currentFolder);
+    });
+    document.getElementById('sel-bar-delete').addEventListener('click', function () {
+      if (currentFolder && !SYSTEM[currentFolder]) openDelete(currentFolder);
+    });
+    document.getElementById('name-folder-close').addEventListener('click', closeName);
+    document.getElementById('name-folder-cancel').addEventListener('click', closeName);
+    nameModal.addEventListener('click', function (e) { if (e.target === nameModal) closeName(); });
+    async function saveFolderName() {
+      const name = (nameInput.value || '').trim();
+      if (!name) { nameInput.focus(); return; }
+      if (renameId) {
+        const r = await api('/rename-folder/' + encodeURIComponent(renameId), {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name })
+        });
+        if (!r.ok) {
+          let msg = '重命名失败';
+          try { msg = (await r.json()).error || msg; } catch (e) {}
+          showToast(msg);
+          return;
+        }
+        const item = document.querySelector('.folder-item[data-folder="' + CSS.escape(renameId) + '"]');
+        if (item) {
+          item.querySelector('.folder-name').textContent = name;
+          const rn = item.querySelector('[data-act="rename"]');
+          const del = item.querySelector('[data-act="delete"]');
+          if (rn) rn.setAttribute('aria-label', '重命名 ' + name);
+          if (del) del.setAttribute('aria-label', '删除 ' + name);
+        }
+        if (list) list.querySelectorAll('.card[data-folder="' + CSS.escape(renameId) + '"] .folder-mark').forEach(function (m) {
+          m.textContent = ' · ' + name;
+        });
+        refreshUploadOptions(uploadSelect ? uploadSelect.value : undefined);
+        refreshAllMoveSelects();
+        if (currentFolder === renameId) selBarName.textContent = '已选「' + name + '」';
+        showToast('已重命名为「' + name + '」');
+      } else {
+        const r = await api('/folders', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name })
+        });
+        if (!r.ok) {
+          let msg = '创建失败';
+          try { msg = (await r.json()).error || msg; } catch (e) {}
+          showToast(msg);
+          return;
+        }
+        const data = await r.json();
+        const item = document.createElement('div');
+        item.className = 'folder-item';
+        item.dataset.folder = data.id;
+        item.dataset.custom = '1';
+        item.innerHTML = '<button type="button" class="folder-main"><span class="folder-name"></span><span class="folder-count" data-count-for="" >0</span></button>' +
+          '<div class="folder-actions">' +
+          '<button type="button" class="icon-btn" data-act="rename" title="重命名">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>' +
+          '<button type="button" class="icon-btn danger" data-act="delete" title="删除">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg></button>' +
+          '</div>';
+        item.querySelector('.folder-name').textContent = data.name;
+        const countEl = item.querySelector('[data-count-for]');
+        countEl.setAttribute('data-count-for', data.id);
+        item.querySelector('[data-act="rename"]').setAttribute('aria-label', '重命名 ' + data.name);
+        item.querySelector('[data-act="delete"]').setAttribute('aria-label', '删除 ' + data.name);
+        folderList.appendChild(item);
+        refreshUploadOptions(uploadSelect ? uploadSelect.value : undefined);
+        refreshAllMoveSelects();
+        showToast('已新建「' + data.name + '」');
+      }
+      closeName();
+    }
+    document.getElementById('name-folder-save').addEventListener('click', saveFolderName);
+    nameInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); saveFolderName(); } });
+
+    folderList.addEventListener('click', function (e) {
+      const act = e.target.closest('[data-act]');
+      const item = e.target.closest('.folder-item');
+      if (!item) return;
+      if (act) {
+        e.preventDefault();
+        if (act.dataset.act === 'delete') openDelete(item.dataset.folder);
+        if (act.dataset.act === 'rename') openRename(item.dataset.folder);
+        return;
+      }
+      if (e.target.closest('.folder-main')) selectFolder(item.dataset.folder, true);
+    });
+
+    if (list) list.addEventListener('change', async function (e) {
+      const sel = e.target.closest('.move-select');
+      if (!sel || !sel.value) return;
+      const card = sel.closest('.card');
+      const dest = sel.value;
+      const r = await api('/move-file/' + encodeURIComponent(card.dataset.id), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder_id: dest === 'uncat' ? null : dest })
+      });
+      if (!r.ok) {
+        let msg = '移动失败';
+        try { msg = (await r.json()).error || msg; } catch (err) {}
+        showToast(msg);
+        fillMoveSelect(sel, card.dataset.folder);
+        return;
+      }
+      card.dataset.folder = dest;
+      const mark = card.querySelector('.folder-mark');
+      if (mark) mark.textContent = ' · ' + folderName(dest);
+      refreshAllMoveSelects();
+      recount();
+      apply();
+      showToast('已移到「' + folderName(dest) + '」');
+    });
+
+    if (q) q.addEventListener('input', function () { page = 1; apply(); });
+    if (kind) kind.addEventListener('change', function () { page = 1; apply(); });
+    if (prev) prev.addEventListener('click', function () { page--; apply(); });
+    if (next) next.addEventListener('click', function () { page++; apply(); });
+
+    refreshUploadOptions('auto');
+    refreshAllMoveSelects();
+    recount();
+    selectFolder('all', true);
   })();
 </script>
 ${THEME_SWITCH_SCRIPT}
@@ -968,6 +1503,7 @@ async function handleUpload(req: Request): Promise<Response> {
   }
   const name = decodeURIComponent(rawName);
   const mime = req.headers.get("x-file-type") || "application/octet-stream";
+  const folderId = await resolveUploadFolder(req.headers.get("x-folder-id"), name);
   const declared = Number(req.headers.get("content-length") || 0);
   if (declared > MAX_FILE_SIZE) {
     return Response.json({ error: "文件超过 1GB 上限" }, { status: 413 });
@@ -1006,8 +1542,8 @@ async function handleUpload(req: Request): Promise<Response> {
     return Response.json({ error: "文件保存失败，请重试" }, { status: 500 });
   }
   await sql`
-    INSERT INTO file_meta (id, name, mime, size)
-    VALUES (${id}, ${name}, ${mime}, ${size})
+    INSERT INTO file_meta (id, name, mime, size, folder_id)
+    VALUES (${id}, ${name}, ${mime}, ${size}, ${folderId})
   `;
   return Response.json({ id, url: "/f/" + id });
 }
@@ -1027,14 +1563,15 @@ async function handleUploadUrl(req: Request): Promise<Response> {
 
 // 直传完成后浏览器回来登记：确认文件真的在桶里，再把信息写进数据库
 async function handleComplete(req: Request): Promise<Response> {
-  const body = (await req.json()) as { id?: string; name?: string; type?: string; size?: number };
+  const body = (await req.json()) as { id?: string; name?: string; type?: string; size?: number; folder_id?: string | null };
   const id = (body.id ?? "").trim();
   const name = (body.name ?? "").trim();
   if (!id || !name) return Response.json({ error: "缺少文件信息" }, { status: 400 });
   const obj = s3.file(id);
   if (!(await obj.exists())) return Response.json({ error: "文件还没传完" }, { status: 400 });
   const size = obj.size > 0 ? obj.size : Number(body.size ?? 0);
-  await sql`INSERT INTO file_meta (id, name, mime, size) VALUES (${id}, ${name}, ${body.type || "application/octet-stream"}, ${size})`;
+  const folderId = await resolveUploadFolder(body.folder_id, name);
+  await sql`INSERT INTO file_meta (id, name, mime, size, folder_id) VALUES (${id}, ${name}, ${body.type || "application/octet-stream"}, ${size}, ${folderId})`;
   return Response.json({ id, url: `/f/${id}` });
 }
 
@@ -1163,6 +1700,56 @@ ${THEME_SWITCH_SCRIPT}
 </body>
 </html>`;
   return htmlPage(req, html);
+}
+
+async function handleCreateFolder(req: Request): Promise<Response> {
+  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  const body = (await req.json().catch(() => ({}))) as { name?: string };
+  const name = normalizeFolderName(body.name);
+  if (!name) return Response.json({ error: "请填写文件夹名称（40 个字以内）" }, { status: 400 });
+  if (name === "全部" || name === "未分类") return Response.json({ error: "这个名称是系统保留的" }, { status: 400 });
+  const exists = (await sql`SELECT id FROM folders WHERE name = ${name}`) as { id: string }[];
+  if (exists.length) return Response.json({ error: "已有同名文件夹" }, { status: 409 });
+  const id = newId();
+  await sql`INSERT INTO folders (id, name) VALUES (${id}, ${name})`;
+  return Response.json({ id, name });
+}
+
+async function handleRenameFolder(id: string, req: Request): Promise<Response> {
+  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isFolderId(id)) return Response.json({ error: "文件夹不存在" }, { status: 404 });
+  const body = (await req.json().catch(() => ({}))) as { name?: string };
+  const name = normalizeFolderName(body.name);
+  if (!name) return Response.json({ error: "请填写文件夹名称（40 个字以内）" }, { status: 400 });
+  if (name === "全部" || name === "未分类") return Response.json({ error: "这个名称是系统保留的" }, { status: 400 });
+  const dup = (await sql`SELECT id FROM folders WHERE name = ${name} AND id <> ${id}`) as { id: string }[];
+  if (dup.length) return Response.json({ error: "已有同名文件夹" }, { status: 409 });
+  const rows = (await sql`UPDATE folders SET name = ${name} WHERE id = ${id} RETURNING id, name`) as { id: string; name: string }[];
+  if (rows.length === 0) return Response.json({ error: "文件夹不存在" }, { status: 404 });
+  return Response.json({ id: rows[0]!.id, name: rows[0]!.name });
+}
+
+async function handleDeleteFolder(id: string, req: Request): Promise<Response> {
+  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isFolderId(id)) return Response.json({ error: "文件夹不存在" }, { status: 404 });
+  const rows = (await sql`DELETE FROM folders WHERE id = ${id} RETURNING id`) as { id: string }[];
+  if (rows.length === 0) return Response.json({ error: "文件夹不存在" }, { status: 404 });
+  return Response.json({ ok: true });
+}
+
+async function handleMoveFile(id: string, req: Request): Promise<Response> {
+  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isFolderId(id)) return Response.json({ error: "文件不存在" }, { status: 404 });
+  const body = (await req.json().catch(() => ({}))) as { folder_id?: string | null };
+  const raw = body.folder_id;
+  let folderId: string | null = null;
+  if (raw != null && raw !== "" && raw !== "uncat") {
+    folderId = await existingFolderId(String(raw));
+    if (!folderId) return Response.json({ error: "文件夹不存在" }, { status: 400 });
+  }
+  const rows = (await sql`UPDATE file_meta SET folder_id = ${folderId} WHERE id = ${id} RETURNING id, folder_id`) as { id: string; folder_id: string | null }[];
+  if (rows.length === 0) return Response.json({ error: "文件不存在" }, { status: 404 });
+  return Response.json({ ok: true, folder_id: rows[0]!.folder_id });
 }
 
 // 给某个文件设/改/取消分享密码（在文件卡片上操作；新密码哈希存储，无法再查看原文）
@@ -1358,9 +1945,14 @@ Bun.serve({
       if (req.method === "POST" && url.pathname.startsWith("/unlock/")) return await handleUnlock(url.pathname.slice(8), req);
       if (req.method === "GET" && url.pathname.startsWith("/f/")) return await handleDownload(url.pathname.slice(3), req, false);
       if (req.method === "GET" && url.pathname.startsWith("/view/")) return await handleDownload(url.pathname.slice(6), req, true);
+      if (req.method === "POST" && url.pathname === "/folders") return await handleCreateFolder(req);
+      if (req.method === "POST" && url.pathname.startsWith("/rename-folder/")) return await handleRenameFolder(url.pathname.slice(15), req);
+      if (req.method === "POST" && url.pathname.startsWith("/delete-folder/")) return await handleDeleteFolder(url.pathname.slice(15), req);
+      if (req.method === "POST" && url.pathname.startsWith("/move-file/")) return await handleMoveFile(url.pathname.slice(11), req);
       if (req.method === "POST" && url.pathname.startsWith("/delete/")) {
         if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
         const id = url.pathname.slice(8);
+        if (!isFolderId(id)) return new Response("Not Found", { status: 404 });
         await sql`DELETE FROM file_meta WHERE id = ${id}`;
         await s3.delete(id);
         return redirectTo(req, "/");
