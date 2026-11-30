@@ -79,6 +79,9 @@ function requestOrigin(req: Request): string {
   const host = ((req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]!.trim() || url.host);
   return `${proto}://${host}`;
 }
+function redirectTo(req: Request, path: string): Response {
+  return Response.redirect(requestOrigin(req) + path, 303);
+}
 function originOk(req: Request): boolean {
   const expected = requestOrigin(req);
   const origin = req.headers.get("origin");
@@ -1098,7 +1101,7 @@ async function handleSetPassword(req: Request): Promise<Response> {
   const newPw = String(form?.get("new") ?? "");
   if (adminPwHash) {
     const check = await verifySecret(oldPw, adminPwHash);
-    if (!check.ok) return Response.redirect(new URL("/?pwerr=1", req.url), 303);
+    if (!check.ok) return redirectTo(req, "/?pwerr=1");
   }
   if (newPw) {
     adminPwHash = await hashSecret(newPw);
@@ -1360,7 +1363,7 @@ Bun.serve({
         const id = url.pathname.slice(8);
         await sql`DELETE FROM file_meta WHERE id = ${id}`;
         await s3.delete(id);
-        return Response.redirect(new URL("/", req.url), 303);
+        return redirectTo(req, "/");
       }
       return new Response("Not Found", { status: 404 });
     } catch (e) {
