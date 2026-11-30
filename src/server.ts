@@ -75,17 +75,164 @@ function newId(): string {
 }
 
 // 按扩展名给文件分个类，页面上显示不同颜色的标签
-function fileKind(name: string): { tag: string; cls: string } {
+function fileKind(name: string): { kind: string; label: string; cls: string } {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(ext)) return { tag: "IMG", cls: "img" };
-  if (["mp4", "mov", "mkv", "webm", "avi"].includes(ext)) return { tag: "VID", cls: "vid" };
-  if (["mp3", "wav", "flac", "ogg", "m4a"].includes(ext)) return { tag: "AUD", cls: "aud" };
-  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return { tag: "ZIP", cls: "zip" };
-  if (["pdf"].includes(ext)) return { tag: "PDF", cls: "pdf" };
-  if (["doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md"].includes(ext)) return { tag: "DOC", cls: "doc" };
-  if (["exe", "msi", "dmg", "apk"].includes(ext)) return { tag: "APP", cls: "app" };
-  return { tag: "BIN", cls: "gen" };
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(ext)) return { kind: "IMG", label: "图片", cls: "img" };
+  if (["mp4", "mov", "mkv", "webm", "avi"].includes(ext)) return { kind: "VID", label: "视频", cls: "vid" };
+  if (["mp3", "wav", "flac", "ogg", "m4a"].includes(ext)) return { kind: "AUD", label: "音频", cls: "aud" };
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return { kind: "ZIP", label: "压缩包", cls: "zip" };
+  if (["pdf"].includes(ext)) return { kind: "PDF", label: "PDF", cls: "pdf" };
+  if (["doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md"].includes(ext)) return { kind: "DOC", label: "文档", cls: "doc" };
+  if (["exe", "msi", "dmg", "apk"].includes(ext)) return { kind: "APP", label: "应用", cls: "app" };
+  return { kind: "BIN", label: "文件", cls: "gen" };
 }
+
+// 全站共用的干净深黑主题：近纯黑背景、中性灰文字/边框、淡蓝强调，不用等宽字体和发光效果
+const THEME_CSS = `:root {
+  --bg: #000000;
+  --panel: #0a0a0a;
+  --panel-2: #111111;
+  --line: #2a2a2a;
+  --line-strong: #3d3d3d;
+  --text: #ececec;
+  --muted: #8a8a8a;
+  --faint: #5c5c5c;
+  --accent: #8bb4d9;
+  --accent-dim: rgba(139, 180, 217, 0.12);
+  --danger: #e88a8a;
+  --danger-dim: rgba(232, 138, 138, 0.12);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { color-scheme: dark; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: #243447; color: #fff; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: #333; border-radius: 8px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: #4a4a4a; }
+input, button, textarea { font: inherit; color: inherit; }
+input::placeholder { color: #6a6a6a; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); background: var(--panel-2); border-radius: 7px;
+  padding: 7px 12px; font-size: 13px; cursor: pointer; color: var(--text);
+  transition: background .15s, border-color .15s, color .15s;
+  text-decoration: none; line-height: 1.3;
+}
+.btn:hover { border-color: var(--line-strong); background: #1a1a1a; }
+.btn.primary { border-color: transparent; color: #111; background: #f2f2f2; }
+.btn.primary:hover { background: #ffffff; color: #111; }
+.btn.danger { color: var(--danger); }
+.btn.danger:hover { border-color: var(--danger); background: var(--danger-dim); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+`;
+
+const SHELL_CSS = `body { display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+  .win { width: min(var(--win-w, 440px), 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .body { padding: 28px 22px 30px; }
+  .big { font-size: 18px; font-weight: 600; margin-bottom: 8px; }
+  .sub, .fname, .fsub, .foot { color: var(--muted); }
+  .sub { font-size: 13px; margin-bottom: 20px; }
+  .fname { word-break: break-all; }
+  input[type="password"], input[type="text"] {
+    width: 100%; background: #000; border: 1px solid var(--line); border-radius: 8px;
+    color: var(--text); padding: 11px 12px; outline: none;
+  }
+  input:focus { border-color: var(--accent); }
+  .submit { margin-top: 14px; width: 100%; border: 0; border-radius: 8px; padding: 11px; font-weight: 600; cursor: pointer; background: #f2f2f2; color: #111; }
+  .submit:hover { background: #fff; }
+  .err { color: var(--danger); font-size: 13px; margin-top: 12px; min-height: 16px; }
+`;
+
+const HOME_CSS = `.wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 64px; }
+  .header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
+  h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+  .tagline { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .usage { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; background: var(--panel); font-size: 13px; }
+  .usage-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; color: var(--muted); margin-bottom: 10px; }
+  .usage-top b { color: var(--text); font-weight: 600; }
+  .bar-track { height: 6px; background: #1a1a1a; border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; max-width: 100%; }
+  #drop { border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--panel); padding: 36px 20px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s; margin-bottom: 16px; }
+  #drop:hover, #drop.over, #drop:focus-visible { border-color: var(--accent); background: var(--accent-dim); }
+  #drop .icon { width: 48px; height: 48px; margin: 0 auto 12px; border: 1px solid var(--line); border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--panel-2); }
+  #drop .icon svg { width: 22px; height: 22px; }
+  #drop .big { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+  #drop .small { color: var(--muted); font-size: 13px; }
+  #progress { display: none; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; background: var(--panel); font-size: 13px; }
+  #progress .pname { color: var(--muted); margin-bottom: 8px; word-break: break-all; }
+  #pfill-wrap { height: 6px; background: #1a1a1a; border-radius: 99px; overflow: hidden; }
+  #pfill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .2s ease; }
+  .list-title { font-size: 13px; color: var(--muted); margin: 8px 2px 12px; }
+  .card { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; transition: border-color .15s; }
+  .card:hover { border-color: var(--line-strong); }
+  .tag { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 4px 8px; border: 1px solid; border-radius: 6px; }
+  .tag.img { color: #d6b896; border-color: #3d3428; background: #16120e; }
+  .tag.vid { color: #c9b0d4; border-color: #3a2f40; background: #151018; }
+  .tag.aud { color: #a8c4d8; border-color: #2c3842; background: #101418; }
+  .tag.zip { color: #c4c4c4; border-color: #333; background: #141414; }
+  .tag.pdf { color: #d4a0a0; border-color: #3d2c2c; background: #161010; }
+  .tag.doc { color: #a8b8d4; border-color: #2c3340; background: #101218; }
+  .tag.app { color: #b0c4b0; border-color: #2e3a2e; background: #101410; }
+  .tag.gen { color: #9a9a9a; border-color: #333; background: #141414; }
+  .meta { flex: 1; min-width: 0; }
+  .fname { font-size: 14.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fsub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .actions { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
+  .actions .del-form { display: flex; margin: 0; flex: 1 1 auto; }
+  .actions .del-form .btn { width: 100%; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 16px 20px; font-size: 14px; }
+  .empty .big { color: var(--text); font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 24px; line-height: 1.8; padding-bottom: 8px; }
+  #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(12px); background: var(--panel-2); color: var(--text); border: 1px solid var(--line-strong); padding: 10px 18px; border-radius: 8px; font-size: 13.5px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 90vw; text-align: center; z-index: 60; }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .pv-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.82); z-index: 70; display: flex; align-items: center; justify-content: center; padding: 18px; }
+  .pv-win { width: min(880px, 100%); max-height: 92vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .pv-bar { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--panel-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .pv-bar #pv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 550; }
+  .pv-close { margin-left: auto; background: transparent; border: 1px solid var(--line); color: var(--text); width: 28px; height: 28px; border-radius: 6px; cursor: pointer; font-size: 18px; line-height: 1; }
+  .pv-close:hover { border-color: var(--danger); color: var(--danger); background: var(--danger-dim); }
+  .pv-body { overflow: auto; display: flex; align-items: center; justify-content: center; background: #000; min-height: 200px; }
+  .pv-body img { max-width: 100%; max-height: 78vh; display: block; }
+  .pv-body video { width: 100%; max-height: 78vh; display: block; background: #000; }
+  .pv-body audio { width: 92%; margin: 28px 0; }
+  .pv-body iframe { width: 100%; height: 76vh; border: 0; background: #fff; }
+  .pv-body pre { width: 100%; max-height: 76vh; overflow: auto; padding: 16px 18px; font-size: 13px; line-height: 1.6; color: var(--text); white-space: pre-wrap; word-break: break-word; text-align: left; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .pwrow { display: flex; align-items: center; gap: 10px; margin-top: 4px; margin-bottom: 16px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--muted); }
+  .pwshow { color: var(--accent); }
+  .pwrow input { flex: 1; background: #000; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 8px 10px; outline: none; min-width: 0; }
+  .pwrow input:focus { border-color: var(--accent); }
+  .pwrow.err { color: var(--danger); border-color: #3d2c2c; }
+  .pv-lock { padding: 28px 20px; text-align: center; width: 100%; }
+  .pv-lock .big { color: var(--text); font-size: 16px; font-weight: 600; margin-bottom: 6px; }
+  .pv-lock .small { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+  .pv-lock input { background: #000; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 9px 12px; outline: none; width: min(280px, 80%); text-align: center; }
+  .pv-lock input:focus { border-color: var(--accent); }
+  .pv-lock .err { color: var(--danger); font-size: 12px; min-height: 18px; margin-top: 10px; }
+  @media (max-width: 640px) {
+    .wrap { padding: 24px 14px 48px; }
+    .header { flex-direction: column; align-items: stretch; }
+    .card { flex-wrap: wrap; }
+    .actions { display: grid; grid-template-columns: repeat(2, 1fr); width: 100%; }
+    .actions .btn, .actions .del-form { width: 100%; min-height: 36px; }
+    .actions .del-form { display: flex; flex: initial; }
+    h1 { font-size: 22px; }
+    .pwrow { flex-direction: column; align-items: stretch; }
+    .pwrow form { flex-direction: column; }
+    .pwrow form .btn { width: 100%; min-height: 36px; }
+  }
+`;
 
 type FileRow = { id: string; name: string; mime: string; size: number; created_at: string; password: string | null };
 
@@ -99,31 +246,30 @@ async function renderHome(url?: URL): Promise<Response> {
   const pwErr = url?.searchParams.has("pwerr") ?? false;
   const files = await listFiles();
   const total = files.reduce((s, f) => s + Number(f.size), 0);
-  // 每个方块约 500MB，最多 20 格（约 10GB），只做视觉参考
-  const blocks = Math.min(20, Math.round(total / (500 * 1024 * 1024)));
-  const asciiBar = "█".repeat(blocks) + "░".repeat(20 - blocks);
+  // 用量条按约 10GB 做视觉参考（免费档出站流量额度），不是桶容量上限
+  const usagePct = Math.min(100, Math.round((total / (10 * 1024 * 1024 * 1024)) * 100));
   const cards = files
     .map((f) => {
       const k = fileKind(f.name);
       // 图片/视频/音频/PDF/文本可以在页面里直接预览
-      const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.tag) || f.mime.startsWith("text/");
-      // 旧版密码存的是哈希（64 位十六进制），看不到原文；新版存明文，点小眼睛能看
+      const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.kind) || f.mime.startsWith("text/");
+      // 旧版密码存的是哈希（64 位十六进制），看不到原文；新版存明文，点查看密码能看
       const legacyPw = f.password && /^[a-f0-9]{64}$/.test(f.password);
       const pwDisplay = legacyPw ? "（旧版加密存储，看不到原文，改一次就能看了）" : (f.password ?? "");
       return `<div class="card" data-id="${f.id}" data-locked="${f.password ? "1" : "0"}">
-        <div class="tag ${k.cls}">[${k.tag}]</div>
+        <div class="tag ${k.cls}">${k.label}</div>
         <div class="meta">
           <div class="fname" title="${esc(f.name)}">${esc(f.name)}</div>
-          <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}${f.password ? " · 🔒 密码保护" : ""} <span class="pwshow" id="pw-${f.id}" style="display:none">密码：${esc(pwDisplay)}</span></div>
+          <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}${f.password ? " · 有密码" : ""} <span class="pwshow" id="pw-${f.id}" hidden>密码：${esc(pwDisplay)}</span></div>
         </div>
         <div class="actions">
-          ${canPreview ? `<button class="btn" onclick="preview('${f.id}','${k.tag}')">预览</button>` : ""}
-          <button class="btn primary" onclick="copyLink('${f.id}')">复制链接</button>
-          <a href="/f/${f.id}?dl=1"><button class="btn">下载</button></a>
+          ${canPreview ? `<button type="button" class="btn" onclick="preview('${f.id}','${k.kind}')">预览</button>` : ""}
+          <button type="button" class="btn primary" onclick="copyLink('${f.id}')">复制链接</button>
+          <a class="btn" href="/f/${f.id}?dl=1">下载</a>
           ${f.password
-            ? `<button class="btn" onclick="togglePw('${f.id}')" title="查看密码">👁</button><button class="btn" onclick="setFilePassword('${f.id}', true)">改密码</button>`
-            : `<button class="btn" onclick="setFilePassword('${f.id}', false)">设密码</button>`}
-          <form method="post" action="/delete/${f.id}" style="display:inline" onsubmit="return confirm('删除这个文件？')">
+            ? `<button type="button" class="btn" onclick="togglePw('${f.id}')" aria-label="查看密码">查看密码</button><button type="button" class="btn" onclick="setFilePassword('${f.id}', true)">改密码</button>`
+            : `<button type="button" class="btn" onclick="setFilePassword('${f.id}', false)">设密码</button>`}
+          <form method="post" action="/delete/${f.id}" class="del-form" onsubmit="return confirm('删除这个文件？')">
             <button class="btn danger" type="submit">删除</button>
           </form>
         </div>
@@ -135,183 +281,69 @@ async function renderHome(url?: URL): Promise<Response> {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>文件分享站 // FILESHARE</title>
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<title>文件分享站</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  :root {
-    --bg: #05080d;
-    --panel: #0a0f16;
-    --panel2: #0d141f;
-    --line: #1c2b3a;
-    --green: #00ff9d;
-    --cyan: #00d4ff;
-    --dim: #5f7a8c;
-    --text: #c9e7d4;
-    --red: #ff3860;
-  }
-  body {
-    font-family: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei", monospace;
-    background:
-      linear-gradient(rgba(0,255,157,.035) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(0,255,157,.035) 1px, transparent 1px),
-      radial-gradient(900px 500px at 50% -10%, rgba(0,212,255,.10), transparent 60%),
-      var(--bg);
-    background-size: 36px 36px, 36px 36px, 100% 100%, 100% 100%;
-    color: var(--text);
-    min-height: 100vh;
-  }
-  body::after {
-    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50;
-    background: repeating-linear-gradient(0deg, rgba(0,0,0,.14) 0 1px, transparent 1px 3px);
-    mix-blend-mode: overlay;
-  }
-  .wrap { max-width: 880px; margin: 0 auto; padding: 32px 16px 56px; position: relative; z-index: 1; }
-  .term { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,255,157,.06), 0 18px 50px rgba(0,0,0,.55); }
-  .term-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--panel2); border-bottom: 1px solid var(--line); }
-  .dot { width: 11px; height: 11px; border-radius: 50%; }
-  .dot.r { background: #ff5f57; } .dot.y { background: #febc2e; } .dot.g { background: #28c840; }
-  .term-title { margin-left: 8px; font-size: 12.5px; color: var(--dim); letter-spacing: .5px; }
-  .term-body { padding: 22px 22px 8px; }
-  .prompt { font-size: 13px; color: var(--dim); margin-bottom: 6px; }
-  .prompt .user { color: var(--green); }
-  .prompt .path { color: var(--cyan); }
-  h1 { font-size: 30px; color: var(--green); text-shadow: 0 0 18px rgba(0,255,157,.45); letter-spacing: 1px; margin-bottom: 6px; }
-  h1 .en { color: var(--cyan); font-size: 15px; letter-spacing: 3px; margin-left: 10px; text-shadow: 0 0 12px rgba(0,212,255,.5); }
-  .tagline { color: var(--dim); font-size: 13.5px; margin-bottom: 18px; }
-  .cursor { display: inline-block; width: 9px; height: 17px; background: var(--green); vertical-align: -3px; margin-left: 6px; animation: blink 1s steps(1) infinite; box-shadow: 0 0 8px rgba(0,255,157,.7); }
-  @keyframes blink { 50% { opacity: 0; } }
-  .usage { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; background: rgba(0,255,157,.03); font-size: 13px; }
-  .usage-top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; color: var(--dim); margin-bottom: 8px; }
-  .usage-top b { color: var(--green); }
-  .ascii { color: var(--green); letter-spacing: 1px; font-size: 13px; text-shadow: 0 0 8px rgba(0,255,157,.5); white-space: nowrap; overflow: hidden; }
-  #drop { border: 1.5px dashed rgba(0,255,157,.45); border-radius: 10px; background: rgba(0,255,157,.03); padding: 38px 20px 32px; text-align: center; cursor: pointer; transition: all .15s; margin-bottom: 18px; }
-  #drop:hover, #drop.over { border-color: var(--green); background: rgba(0,255,157,.08); box-shadow: 0 0 24px rgba(0,255,157,.18) inset, 0 0 18px rgba(0,255,157,.12); }
-  #drop .icon { width: 58px; height: 58px; margin: 0 auto 12px; border: 1px solid rgba(0,255,157,.4); border-radius: 12px; display: flex; align-items: center; justify-content: center; background: rgba(0,255,157,.06); }
-  #drop .icon svg { width: 30px; height: 30px; }
-  #drop .big { font-size: 17px; font-weight: 700; color: var(--green); margin-bottom: 6px; text-shadow: 0 0 10px rgba(0,255,157,.35); }
-  #drop .small { color: var(--dim); font-size: 12.5px; }
-  #progress { display: none; border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 18px; background: rgba(0,212,255,.04); font-size: 13px; }
-  #progress .pname { color: var(--cyan); margin-bottom: 8px; word-break: break-all; }
-  #pfill-wrap { height: 10px; background: #0d1a24; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
-  #pfill { height: 100%; width: 0%; background: repeating-linear-gradient(45deg, var(--green) 0 10px, #00cc7d 10px 20px); transition: width .2s; }
-  .list-title { font-size: 13px; color: var(--cyan); letter-spacing: 1px; margin: 4px 2px 12px; }
-  .list-title::before { content: "> "; color: var(--green); }
-  .card { display: flex; align-items: center; gap: 14px; background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--green); border-radius: 8px; padding: 13px 16px; margin-bottom: 10px; transition: border-color .15s, box-shadow .15s; }
-  .card:hover { border-color: rgba(0,255,157,.5); box-shadow: 0 0 16px rgba(0,255,157,.10); }
-  .tag { flex-shrink: 0; font-size: 12px; font-weight: 700; letter-spacing: 1px; padding: 7px 9px; border: 1px solid; border-radius: 6px; }
-  .tag.img { color: #ffb86b; border-color: rgba(255,184,107,.5); background: rgba(255,184,107,.07); }
-  .tag.vid { color: #ff7edb; border-color: rgba(255,126,219,.5); background: rgba(255,126,219,.07); }
-  .tag.aud { color: #7dd3fc; border-color: rgba(125,211,252,.5); background: rgba(125,211,252,.07); }
-  .tag.zip { color: #cbd5e1; border-color: rgba(203,213,225,.4); background: rgba(203,213,225,.06); }
-  .tag.pdf { color: #ff6b81; border-color: rgba(255,107,129,.5); background: rgba(255,107,129,.07); }
-  .tag.doc { color: #6ea8ff; border-color: rgba(110,168,255,.5); background: rgba(110,168,255,.07); }
-  .tag.app { color: #4ade80; border-color: rgba(74,222,128,.5); background: rgba(74,222,128,.07); }
-  .tag.gen { color: #94a3b8; border-color: rgba(148,163,184,.4); background: rgba(148,163,184,.06); }
-  .meta { flex: 1; min-width: 0; }
-  .fname { font-size: 14.5px; font-weight: 600; color: #e6f5ec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .fsub { font-size: 12px; color: var(--dim); margin-top: 3px; }
-  .actions { display: flex; gap: 8px; flex-shrink: 0; }
-  .btn { font-family: inherit; border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 6px 12px; font-size: 12.5px; cursor: pointer; color: var(--text); transition: all .15s; }
-  .btn:hover { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 10px rgba(0,212,255,.25); }
-  .btn.primary { border-color: rgba(0,255,157,.6); color: var(--green); background: rgba(0,255,157,.08); }
-  .btn.primary:hover { background: rgba(0,255,157,.16); box-shadow: 0 0 12px rgba(0,255,157,.35); color: var(--green); }
-  .btn.danger { color: #ff7b93; }
-  .btn.danger:hover { border-color: var(--red); color: var(--red); box-shadow: 0 0 10px rgba(255,56,96,.3); }
-  .empty { text-align: center; color: var(--dim); padding: 34px 0 16px; font-size: 13.5px; }
-  .empty .big { color: var(--green); font-size: 15px; margin-bottom: 6px; }
-  footer { text-align: center; color: #3f5a6b; font-size: 12px; margin-top: 20px; line-height: 1.9; padding-bottom: 14px; }
-  #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(20px); background: #04140b; color: var(--green); border: 1px solid rgba(0,255,157,.55); padding: 10px 18px; border-radius: 6px; font-size: 13.5px; opacity: 0; pointer-events: none; transition: all .25s; max-width: 90vw; text-align: center; box-shadow: 0 0 20px rgba(0,255,157,.25); z-index: 60; }
-  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  .pv-overlay { position: fixed; inset: 0; background: rgba(2,6,10,.82); backdrop-filter: blur(3px); z-index: 70; display: flex; align-items: center; justify-content: center; padding: 18px; }
-  .pv-win { width: min(880px, 100%); max-height: 92vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,255,157,.08), 0 24px 60px rgba(0,0,0,.6); }
-  .pv-close { margin-left: auto; background: transparent; border: 1px solid var(--line); color: var(--text); width: 26px; height: 26px; border-radius: 6px; cursor: pointer; font-size: 15px; line-height: 1; }
-  .pv-close:hover { border-color: var(--red); color: var(--red); }
-  .pv-body { overflow: auto; display: flex; align-items: center; justify-content: center; background: #04070b; min-height: 200px; }
-  .pv-body img { max-width: 100%; max-height: 78vh; display: block; }
-  .pv-body video { width: 100%; max-height: 78vh; display: block; background: #000; }
-  .pv-body audio { width: 92%; margin: 28px 0; }
-  .pv-body iframe { width: 100%; height: 76vh; border: 0; background: #fff; }
-  .pv-body pre { width: 100%; max-height: 76vh; overflow: auto; padding: 16px 18px; font-size: 12.5px; line-height: 1.6; color: var(--text); white-space: pre-wrap; word-break: break-word; text-align: left; }
-  .pwrow { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; color: var(--muted); }
-  .pwshow { color: var(--green); }
-  .pwrow input { flex: 1; background: #04070b; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 7px 10px; font: inherit; outline: none; min-width: 0; }
-  .pwrow input:focus { border-color: var(--green); }
-  .pv-lock { padding: 28px 20px; text-align: center; width: 100%; }
-  .pv-lock .big { color: var(--green); font-size: 16px; margin-bottom: 6px; }
-  .pv-lock .small { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
-  .pv-lock input { background: #04070b; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 9px 12px; font: inherit; outline: none; width: min(280px, 80%); text-align: center; }
-  .pv-lock input:focus { border-color: var(--green); }
-  .pv-lock .err { color: var(--red); font-size: 12px; min-height: 18px; margin-top: 10px; }
-  @media (max-width: 640px) {
-    .card { flex-wrap: wrap; }
-    .actions { width: 100%; }
-    .actions .btn { flex: 1; }
-    h1 { font-size: 24px; }
-    .term-body { padding: 18px 14px 6px; }
-  }
+${THEME_CSS}
+${HOME_CSS}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="term">
-    <div class="term-bar">
-      <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span class="term-title">guest@fileshare: ~/share — bash</span>
-      ${adminPwHash ? `<form method="post" action="/logout" style="margin-left:auto"><button class="btn" type="submit">退出登录</button></form>` : ""}
+  <header class="header">
+    <div>
+      <h1>文件分享站</h1>
+      <p class="tagline">上传文件，生成分享链接，对方打开即可预览或下载</p>
     </div>
-    <div class="term-body">
-      <div class="prompt"><span class="user">guest@fileshare</span>:<span class="path">~/share</span>$ ./fileshare --serve</div>
-      <h1>文件分享站<span class="en">FILESHARE</span><span class="cursor"></span></h1>
-      <div class="tagline">// 上传文件生成分享链接，别人点开就能下载</div>
+    ${adminPwHash ? `<form method="post" action="/logout"><button class="btn" type="submit">退出登录</button></form>` : ""}
+  </header>
 
-      <div class="usage">
-        <div class="usage-top"><span>[STORAGE] 桶存储</span><span>已用 <b>${fmtSize(total)}</b> · 共 ${files.length} 个文件</span></div>
-        <div class="ascii">[${asciiBar}]</div>
-      </div>
-
-      <div id="drop">
-        <div class="icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#00ff9d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
-        </div>
-        <div class="big">[+] 把文件拖到这里，或点击选择文件</div>
-        <div class="small">支持任意类型 · 单个文件上限 1GB（建议 100MB 以内，传得更快更稳）· 上传后自动生成分享链接</div>
-        <input id="file" type="file" style="display:none">
-      </div>
-
-      <div class="pwrow">
-        <span>[ADMIN] 网站登录密码</span>
-        <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
-          ${adminPwHash ? `<input name="old" type="password" placeholder="当前密码">` : ""}
-          <input name="new" type="password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后打开首页要先登录，部署完先自己设好"}">
-          <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
-        </form>
-      </div>
-      ${pwErr ? `<div class="pwrow" style="color:var(--red)">[ERROR] 当前密码不对，没改成</div>` : ""}
-
-      <div id="progress">
-        <div class="pname" id="pname"></div>
-        <div id="pfill-wrap"><div id="pfill"></div></div>
-      </div>
-
-      ${files.length === 0 ? `
-      <div class="empty">
-        <div class="big">[ EMPTY ]</div>
-        <div>还没有文件，先上传一个试试</div>
-      </div>` : `
-      <div class="list-title">ls ./files — 共 ${files.length} 个文件</div>
-      ${cards}`}
-
-      <footer>// 知道链接的人都能上传和下载，别把网址到处公开<br>// 免费档每月下载流量 10GB，超了当月暂停、下月恢复</footer>
-    </div>
+  <div class="usage">
+    <div class="usage-top"><span>存储用量</span><span>已用 <b>${fmtSize(total)}</b> · 共 ${files.length} 个文件</span></div>
+    <div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${usagePct}%"></div></div>
   </div>
+
+  <div id="drop" role="button" tabindex="0" aria-label="上传文件，拖到这里或按回车选择">
+    <div class="icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
+    </div>
+    <div class="big">把文件拖到这里，或点击选择</div>
+    <div class="small">支持任意类型 · 单个文件上限 1GB（建议 100MB 以内，传得更快更稳）· 上传后自动生成分享链接</div>
+    <input id="file" type="file" hidden>
+  </div>
+
+  <div class="pwrow">
+    <span>网站登录密码</span>
+    <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
+      ${adminPwHash ? `<input name="old" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码">` : ""}
+      <input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后打开首页要先登录，部署完先自己设好"}" aria-label="新密码">
+      <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
+    </form>
+  </div>
+  ${pwErr ? `<div class="pwrow err">当前密码不对，未修改</div>` : ""}
+
+  <div id="progress">
+    <div class="pname" id="pname"></div>
+    <div id="pfill-wrap"><div id="pfill"></div></div>
+  </div>
+
+  ${files.length === 0 ? `
+  <div class="empty">
+    <div class="big">还没有文件</div>
+    <div>把文件拖到上面，或点击选择上传</div>
+  </div>` : `
+  <div class="list-title">文件列表 · 共 ${files.length} 个</div>
+  ${cards}`}
+
+  <footer>知道链接的人都能上传和下载，请不要公开网址。<br>免费档每月下载流量 10GB，超出后当月暂停、下月恢复。</footer>
 </div>
-<div id="toast"></div>
-<div id="preview" class="pv-overlay" style="display:none">
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="preview" class="pv-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="pv-title">
   <div class="pv-win">
-    <div class="term-bar">
-      <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span class="term-title" id="pv-title">preview</span>
-      <button class="pv-close" onclick="closePreview()" title="关闭">×</button>
+    <div class="pv-bar">
+      <span id="pv-title">预览</span>
+      <button class="pv-close" type="button" onclick="closePreview()" aria-label="关闭预览">×</button>
     </div>
     <div class="pv-body" id="pv-body"></div>
   </div>
@@ -331,15 +363,16 @@ async function renderHome(url?: URL): Promise<Response> {
     toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
   }
   drop.addEventListener('click', () => input.click());
+  drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
   input.addEventListener('change', () => { if (input.files[0]) upload(input.files[0]); });
   async function upload(file) {
-    if (file.size > 1024 * 1024 * 1024) { showToast('[ERROR] 文件超过 1GB 上限，换个小一点的'); return; }
-    if (file.size > 100 * 1024 * 1024) showToast('[WARN] 文件较大，上传可能较慢，请耐心等待');
+    if (file.size > 1024 * 1024 * 1024) { showToast('文件超过 1GB 上限，请换一个小一点的'); return; }
+    if (file.size > 100 * 1024 * 1024) showToast('文件较大，上传可能较慢，请耐心等待');
     progress.style.display = 'block';
-    pname.textContent = '> uploading ' + file.name + ' …';
+    pname.textContent = '正在上传 ' + file.name + ' …';
     pfill.style.width = '0%';
     try {
       // 直传桶：先向服务器要临时通行证，再把文件直接传进桶，绕开平台 60 秒限制
@@ -350,7 +383,7 @@ async function renderHome(url?: URL): Promise<Response> {
       const c = await fetch('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size }) });
       if (!c.ok) throw new Error('complete');
       progress.style.display = 'none';
-      showToast('[OK] 上传成功');
+      showToast('上传成功');
       setTimeout(() => location.reload(), 500);
     } catch (e) {
       // 直传不行（比如桶不允许浏览器直传）就走服务器转发
@@ -381,47 +414,63 @@ async function renderHome(url?: URL): Promise<Response> {
     xhr.onload = () => {
       progress.style.display = 'none';
       if (xhr.status === 200) {
-        showToast('[OK] 上传成功');
+        showToast('上传成功');
         setTimeout(() => location.reload(), 500);
       } else {
-        let msg = '[ERROR] 上传失败';
-        try { msg = '[ERROR] ' + (JSON.parse(xhr.responseText).error || '上传失败'); } catch {}
+        let msg = '上传失败';
+        try { msg = JSON.parse(xhr.responseText).error || '上传失败'; } catch {}
         showToast(msg);
       }
     };
-    xhr.onerror = () => { progress.style.display = 'none'; showToast('[ERROR] 上传失败，检查网络后重试'); };
+    xhr.onerror = () => { progress.style.display = 'none'; showToast('上传失败，请检查网络后重试'); };
     xhr.send(file);
+  }
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try { return document.execCommand('copy'); }
+    finally { document.body.removeChild(ta); }
   }
   function copyLink(id) {
     const url = location.origin + '/f/' + id;
-    navigator.clipboard.writeText(url).then(() => showToast('[OK] 链接已复制，发给别人就能下载'));
+    const done = () => showToast('链接已复制，发给别人就能打开');
+    const fail = () => showToast('复制失败，请手动复制：' + url);
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(url).then(done).catch(() => { if (fallbackCopy(url)) done(); else fail(); });
+    } else if (fallbackCopy(url)) done();
+    else fail();
   }
   function togglePw(id) {
     const el = document.getElementById('pw-' + id);
-    el.style.display = el.style.display === 'none' ? 'inline' : 'none';
+    el.hidden = !el.hidden;
   }
   async function setFilePassword(id, has) {
     const pw = prompt(has ? '输入新密码（留空 = 取消密码）：' : '给这个文件设置分享密码：');
     if (pw === null) return;
     const r = await fetch('/set-file-password/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
-    if (r.ok) { showToast('[OK] 密码已更新'); setTimeout(() => location.reload(), 500); }
-    else showToast('[ERROR] 设置失败');
+    if (r.ok) { showToast('密码已更新'); setTimeout(() => location.reload(), 500); }
+    else showToast('设置失败');
   }
   function preview(id, tag) {
     const card = document.querySelector('[data-id="' + id + '"]');
-    document.getElementById('pv-title').textContent = card ? card.querySelector('.fname').textContent : 'preview';
+    document.getElementById('pv-title').textContent = card ? card.querySelector('.fname').textContent : '预览';
     document.getElementById('preview').style.display = 'flex';
     // 有密码的文件：先输密码，解锁后才能预览
     if (card && card.dataset.locked === '1') {
       const body = document.getElementById('pv-body');
-      body.innerHTML = '<div class="pv-lock"><div class="big">[LOCKED] 这个文件有密码</div><div class="small">输入分享密码后按回车</div><input id="pv-pw" type="password" placeholder="分享密码"><div class="err" id="pv-err"></div></div>';
+      body.innerHTML = '<div class="pv-lock"><div class="big">这个文件有密码</div><div class="small">输入分享密码后按回车</div><input id="pv-pw" type="password" autocomplete="off" placeholder="分享密码"><div class="err" id="pv-err"></div></div>';
       const input = document.getElementById('pv-pw');
       input.focus();
       input.addEventListener('keydown', async (e) => {
         if (e.key !== 'Enter') return;
         const r = await fetch('/unlock/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: input.value }) });
         if (r.ok) loadPreview(id, tag);
-        else document.getElementById('pv-err').textContent = '[ERROR] 密码不对，再试一次';
+        else document.getElementById('pv-err').textContent = '密码不对，请再试一次';
       });
       return;
     }
@@ -430,10 +479,10 @@ async function renderHome(url?: URL): Promise<Response> {
   function loadPreview(id, tag) {
     const body = document.getElementById('pv-body');
     const url = '/view/' + id;
-    if (tag === 'IMG') body.innerHTML = '<img src="' + url + '">';
+    if (tag === 'IMG') body.innerHTML = '<img src="' + url + '" alt="">';
     else if (tag === 'VID') body.innerHTML = '<video src="' + url + '" controls></video>';
     else if (tag === 'AUD') body.innerHTML = '<audio src="' + url + '" controls></audio>';
-    else if (tag === 'PDF') body.innerHTML = '<iframe src="' + url + '"></iframe>';
+    else if (tag === 'PDF') body.innerHTML = '<iframe src="' + url + '" title="PDF 预览"></iframe>';
     else {
       body.innerHTML = '<pre>加载中…</pre>';
       fetch(url).then(r => r.text()).then(t => {
@@ -441,7 +490,7 @@ async function renderHome(url?: URL): Promise<Response> {
         const pre = document.createElement('pre');
         pre.textContent = t.slice(0, 100000) + (t.length > 100000 ? '\\n…（太长，只显示前 100KB）' : '');
         body.appendChild(pre);
-      }).catch(() => { body.innerHTML = '<pre>[ERROR] 预览加载失败</pre>'; });
+      }).catch(() => { body.innerHTML = '<pre>预览加载失败</pre>'; });
     }
   }
   function closePreview() {
@@ -449,7 +498,7 @@ async function renderHome(url?: URL): Promise<Response> {
     document.getElementById('pv-body').innerHTML = '';
   }
   document.getElementById('preview').addEventListener('click', (e) => { if (e.target.id === 'preview') closePreview(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.getElementById('preview').style.display !== 'none') closePreview(); });
 </script>
 </body>
 </html>`;
@@ -543,32 +592,25 @@ function renderLoginPage(wrong = false): Response {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
 <title>登录 · 文件分享站</title>
 <style>
-  body { margin:0; min-height:100vh; background:#04070b; color:#c8f7e3; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; display:flex; align-items:center; justify-content:center; padding:18px; box-sizing:border-box; }
-  .win { width:min(460px,100%); background:#08131a; border:1px solid #123527; border-radius:10px; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.6); }
-  .bar { display:flex; align-items:center; gap:7px; padding:10px 14px; border-bottom:1px solid #123527; font-size:12px; color:#7fae9c; }
-  .dot { width:11px; height:11px; border-radius:50%; } .r{background:#ff5f57}.y{background:#febc2e}.g{background:#28c840}
-  .body { padding:26px 22px 30px; text-align:center; }
-  .big { color:#00ff9d; font-size:17px; margin-bottom:8px; }
-  .sub { color:#7fae9c; font-size:12.5px; margin-bottom:20px; }
-  input { width:100%; box-sizing:border-box; background:#04070b; border:1px solid #123527; border-radius:6px; color:#c8f7e3; padding:11px 12px; font:inherit; text-align:center; outline:none; }
-  input:focus { border-color:#00ff9d; }
-  button { margin-top:14px; width:100%; background:#00ff9d; color:#04140c; border:0; border-radius:6px; padding:11px; font:inherit; font-weight:700; cursor:pointer; }
-  .err { color:#ff6b6b; font-size:12px; margin-top:12px; min-height:16px; }
+${THEME_CSS}
+${SHELL_CSS}
+  .body { text-align: center; }
 </style>
 </head>
 <body>
 <div class="win">
-  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>guest@fileshare: ~/share — bash</span></div>
   <div class="body">
-    <div class="big">[LOGIN] 文件分享站</div>
+    <div class="big">登录文件分享站</div>
     <div class="sub">输入登录密码后才能管理文件</div>
     <form method="post" action="/login">
-      <input type="password" name="password" placeholder="登录密码" autofocus>
-      <button type="submit">登录</button>
+      <input type="password" name="password" autocomplete="current-password" placeholder="登录密码" aria-label="登录密码" autofocus>
+      <button class="submit" type="submit">登录</button>
     </form>
-    <div class="err">${wrong ? "[ERROR] 密码不对，再试一次" : ""}</div>
+    <div class="err">${wrong ? "密码不对，请再试一次" : ""}</div>
   </div>
 </div>
 </body>
@@ -622,32 +664,26 @@ function renderPasswordPage(id: string, name: string, wrong = false): Response {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
 <title>需要密码 · 文件分享站</title>
 <style>
-  body { margin:0; min-height:100vh; background:#04070b; color:#c8f7e3; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; display:flex; align-items:center; justify-content:center; padding:18px; box-sizing:border-box; }
-  .win { width:min(460px,100%); background:#08131a; border:1px solid #123527; border-radius:10px; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.6); }
-  .bar { display:flex; align-items:center; gap:7px; padding:10px 14px; border-bottom:1px solid #123527; font-size:12px; color:#7fae9c; }
-  .dot { width:11px; height:11px; border-radius:50%; } .r{background:#ff5f57}.y{background:#febc2e}.g{background:#28c840}
-  .body { padding:26px 22px 30px; text-align:center; }
-  .big { color:#00ff9d; font-size:17px; margin-bottom:8px; }
-  .fname { color:#7fae9c; font-size:12.5px; word-break:break-all; margin-bottom:20px; }
-  input { width:100%; box-sizing:border-box; background:#04070b; border:1px solid #123527; border-radius:6px; color:#c8f7e3; padding:11px 12px; font:inherit; text-align:center; outline:none; }
-  input:focus { border-color:#00ff9d; }
-  button { margin-top:14px; width:100%; background:#00ff9d; color:#04140c; border:0; border-radius:6px; padding:11px; font:inherit; font-weight:700; cursor:pointer; }
-  .err { color:#ff6b6b; font-size:12px; margin-top:12px; min-height:16px; }
+${THEME_CSS}
+${SHELL_CSS}
+  .body { text-align: center; }
+  .fname { font-size: 13px; margin-bottom: 20px; }
 </style>
 </head>
 <body>
 <div class="win">
-  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>guest@fileshare: ~/share — bash</span></div>
   <div class="body">
-    <div class="big">[LOCKED] 这个文件有密码</div>
+    <div class="big">这个文件有密码</div>
     <div class="fname">${esc(name)}</div>
     <form method="post" action="/unlock/${id}">
-      <input type="password" name="password" placeholder="输入分享密码" autofocus>
-      <button type="submit">解锁下载</button>
+      <input type="password" name="password" autocomplete="off" placeholder="输入分享密码" aria-label="分享密码" autofocus>
+      <button class="submit" type="submit">解锁</button>
     </form>
-    <div class="err">${wrong ? "[ERROR] 密码不对，再试一次" : ""}</div>
+    <div class="err">${wrong ? "密码不对，请再试一次" : ""}</div>
   </div>
 </div>
 </body>
@@ -692,50 +728,50 @@ async function handleUnlock(id: string, req: Request): Promise<Response> {
 // 分享链接打开的页面：先预览，再决定要不要下载（带 ?dl=1 才是直接下载）
 function renderSharePage(id: string, f: { name: string; mime: string; size: number; created_at: string }): Response {
   const k = fileKind(f.name);
-  const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.tag) || f.mime.startsWith("text/");
+  const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.kind) || f.mime.startsWith("text/");
   const view = `/view/${id}`;
   let previewHtml: string;
-  if (k.tag === "IMG") previewHtml = `<img src="${view}">`;
-  else if (k.tag === "VID") previewHtml = `<video src="${view}" controls></video>`;
-  else if (k.tag === "AUD") previewHtml = `<audio src="${view}" controls></audio>`;
-  else if (k.tag === "PDF") previewHtml = `<iframe src="${view}"></iframe>`;
-  else if (canPreview) previewHtml = `<pre id="txt">加载中…</pre><script>fetch('${view}').then(r=>r.text()).then(t=>{document.getElementById('txt').textContent=t.slice(0,100000)+(t.length>100000?'\\n…（太长，只显示前 100KB）':'')}).catch(()=>{document.getElementById('txt').textContent='[ERROR] 预览加载失败'})</script>`;
-  else previewHtml = `<div class="noprev"><div class="tag ${k.cls}">[${k.tag}]</div><div>这个文件不能在线预览，点下面按钮下载</div></div>`;
+  if (k.kind === "IMG") previewHtml = `<img src="${view}" alt="${esc(f.name)}">`;
+  else if (k.kind === "VID") previewHtml = `<video src="${view}" controls></video>`;
+  else if (k.kind === "AUD") previewHtml = `<audio src="${view}" controls></audio>`;
+  else if (k.kind === "PDF") previewHtml = `<iframe src="${view}" title="PDF 预览"></iframe>`;
+  else if (canPreview) previewHtml = `<pre id="txt">加载中…</pre><script>fetch('${view}').then(r=>r.text()).then(t=>{document.getElementById('txt').textContent=t.slice(0,100000)+(t.length>100000?'\\n…（太长，只显示前 100KB）':'')}).catch(()=>{document.getElementById('txt').textContent='预览加载失败'})</script>`;
+  else previewHtml = `<div class="noprev"><div class="tag ${k.cls}">${k.label}</div><div>这个文件不能在线预览，请点击下面的按钮下载</div></div>`;
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
 <title>${esc(f.name)} · 文件分享站</title>
 <style>
-  body { margin:0; min-height:100vh; background:#04070b; color:#c8f7e3; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; display:flex; align-items:center; justify-content:center; padding:18px; box-sizing:border-box; }
-  .win { width:min(880px,100%); background:#08131a; border:1px solid #123527; border-radius:10px; overflow:hidden; box-shadow:0 24px 60px rgba(0,0,0,.6); }
-  .bar { display:flex; align-items:center; gap:7px; padding:10px 14px; border-bottom:1px solid #123527; font-size:12px; color:#7fae9c; }
-  .dot { width:11px; height:11px; border-radius:50%; } .r{background:#ff5f57}.y{background:#febc2e}.g{background:#28c840}
-  .body { padding:20px 22px 24px; }
-  .fname { color:#00ff9d; font-size:16px; word-break:break-all; margin-bottom:6px; }
-  .fsub { color:#7fae9c; font-size:12px; margin-bottom:16px; }
-  .prev { background:#04070b; border:1px solid #123527; border-radius:8px; overflow:hidden; display:flex; align-items:center; justify-content:center; min-height:160px; }
-  .prev img { max-width:100%; max-height:70vh; display:block; }
-  .prev video { width:100%; max-height:70vh; display:block; background:#000; }
-  .prev audio { width:92%; margin:24px 0; }
-  .prev iframe { width:100%; height:68vh; border:0; background:#fff; }
-  .prev pre { width:100%; max-height:68vh; overflow:auto; padding:14px 16px; font-size:12.5px; line-height:1.6; white-space:pre-wrap; word-break:break-word; text-align:left; box-sizing:border-box; }
-  .noprev { text-align:center; color:#7fae9c; font-size:13px; padding:30px 16px; }
-  .noprev .tag { display:inline-block; border:1px solid #123527; border-radius:6px; padding:6px 10px; color:#00ff9d; margin-bottom:12px; }
-  .dl { display:block; margin-top:16px; background:#00ff9d; color:#04140c; text-align:center; text-decoration:none; border-radius:6px; padding:12px; font-weight:700; }
-  .foot { text-align:center; color:#5b7d6f; font-size:11px; margin-top:14px; }
+${THEME_CSS}
+${SHELL_CSS}
+  .win { --win-w: 880px; }
+  .fname { color: var(--text); font-size: 16px; font-weight: 600; word-break: break-all; margin-bottom: 4px; }
+  .fsub { font-size: 13px; margin-bottom: 16px; }
+  .prev { background: #000; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 160px; }
+  .prev img { max-width: 100%; max-height: 70vh; display: block; }
+  .prev video { width: 100%; max-height: 70vh; display: block; background: #000; }
+  .prev audio { width: 92%; margin: 24px 0; }
+  .prev iframe { width: 100%; height: 68vh; border: 0; background: #fff; }
+  .prev pre { width: 100%; max-height: 68vh; overflow: auto; padding: 14px 16px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; text-align: left; box-sizing: border-box; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .noprev { text-align: center; color: var(--muted); font-size: 13px; padding: 32px 16px; }
+  .noprev .tag { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; color: var(--text); margin-bottom: 12px; font-size: 12px; }
+  .dl { display: block; margin-top: 16px; background: #f2f2f2; color: #111; text-align: center; text-decoration: none; border-radius: 8px; padding: 12px; font-weight: 600; }
+  .dl:hover { background: #fff; }
+  .foot { text-align: center; font-size: 12px; margin-top: 14px; }
 </style>
 </head>
 <body>
 <div class="win">
-  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>guest@fileshare: ~/share — bash</span></div>
   <div class="body">
     <div class="fname">${esc(f.name)}</div>
     <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}</div>
     <div class="prev">${previewHtml}</div>
-    <a class="dl" href="/f/${id}?dl=1">[↓] 下载文件</a>
-    <div class="foot">// 由文件分享站提供 · 知道链接的人都能打开</div>
+    <a class="dl" href="/f/${id}?dl=1">下载文件</a>
+    <div class="foot">由文件分享站提供 · 知道链接的人都能打开</div>
   </div>
 </div>
 </body>
