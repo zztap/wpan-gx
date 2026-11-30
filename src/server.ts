@@ -305,11 +305,17 @@ const HOME_CSS = `.wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 6
   .pv-body audio { width: 92%; margin: 28px 0; }
   .pv-body iframe { width: 100%; height: 76vh; border: 0; background: #fff; }
   .pv-body pre { width: 100%; max-height: 76vh; overflow: auto; padding: 16px 18px; font-size: 13px; line-height: 1.6; color: var(--text); white-space: pre-wrap; word-break: break-word; text-align: left; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  .pwrow { display: flex; align-items: center; gap: 10px; margin-top: 4px; margin-bottom: 16px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--muted); }
-  .pwshow { color: var(--accent); }
+  .settings { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin-bottom: 16px; padding: 0 14px 12px; }
+  .settings > summary { cursor: pointer; padding: 12px 0; color: var(--muted); font-size: 13px; list-style: none; display: flex; align-items: center; justify-content: space-between; user-select: none; }
+  .settings > summary::-webkit-details-marker { display: none; }
+  .settings > summary::after { content: "▾"; color: var(--faint); font-size: 12px; }
+  .settings[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .settings[open] > summary::after { content: "▴"; }
+  .settings .hint { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
+  .pwrow { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); }
   .pwrow input { flex: 1; background: #000; border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 8px 10px; outline: none; min-width: 0; }
   .pwrow input:focus { border-color: var(--accent); }
-  .pwrow.err { color: var(--danger); border-color: #3d2c2c; }
+  .pwrow.err { color: var(--danger); margin-top: 10px; }
   .pv-lock { padding: 28px 20px; text-align: center; width: 100%; }
   .pv-lock .big { color: var(--text); font-size: 16px; font-weight: 600; margin-bottom: 6px; }
   .pv-lock .small { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
@@ -421,18 +427,22 @@ ${HOME_CSS}
     <input id="file" type="file" multiple hidden>
   </div>
 
-  <div class="pwrow">
-    <span>网站登录密码</span>
-    <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
-      <input type="hidden" name="csrf" value="${csrf}">
-      ${adminPwHash ? `<input name="old" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码">` : ""}
-      <input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后打开首页要先登录，部署完先自己设好"}" aria-label="新密码">
-      <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
-    </form>
-  </div>
-  ${pwErr ? `<div class="pwrow err">当前密码不对，未修改</div>` : ""}
-
   <div id="uploads" class="uploads" hidden></div>
+
+  <details class="settings"${pwErr ? " open" : ""}>
+    <summary>网站设置</summary>
+    <p class="hint">可在这里设置网站登录密码。设置后，打开首页、上传和删除需要先登录；分享链接不受影响。</p>
+    <div class="pwrow">
+      <span>登录密码</span>
+      <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
+        <input type="hidden" name="csrf" value="${csrf}">
+        ${adminPwHash ? `<input name="old" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码">` : ""}
+        <input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后打开首页要先登录，部署完先自己设好"}" aria-label="新密码">
+        <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
+      </form>
+    </div>
+    ${pwErr ? `<div class="pwrow err">当前密码不对，未修改</div>` : ""}
+  </details>
 
   ${files.length === 0 ? `
   <div class="empty">
