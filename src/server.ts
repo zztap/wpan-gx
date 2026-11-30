@@ -24,15 +24,97 @@ await sql`
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )
 `;
-// 分享密码：每个文件单独设，在文件卡片上改；存明文方便点小眼睛查看（旧版存的哈希也认）
+// 分享密码：每个文件单独设，在文件卡片上改。新密码用 argon2id 哈希存储；
+// 旧版明文或无盐 SHA256 仍能验证，验证成功后自动升级为哈希，不用手动迁移。
 await sql`ALTER TABLE file_meta ADD COLUMN IF NOT EXISTS password TEXT`;
 
-function hashPassword(pw: string): string {
-  return new Bun.CryptoHasher("sha256").update(pw).digest("hex");
+function sha256Hex(s: string): string {
+  return new Bun.CryptoHasher("sha256").update(s).digest("hex");
 }
-// 解锁后发给浏览器的通行证：由文件 id + 密码哈希算出，改不了、猜不到
+function isArgonHash(s: string): boolean {
+  return s.startsWith("$argon2");
+}
+function isLegacySha256(s: string): boolean {
+  return /^[a-f0-9]{64}$/.test(s);
+}
+async function hashSecret(pw: string): Promise<string> {
+  return Bun.password.hash(pw, { algorithm: "argon2id" });
+}
+// 校验密码：新哈希直接验；旧 SHA256 / 明文验过之后建议升级
+async function verifySecret(pw: string, stored: string): Promise<{ ok: boolean; upgradeTo?: string }> {
+  if (isArgonHash(stored)) return { ok: await Bun.password.verify(pw, stored) };
+  if (isLegacySha256(stored)) {
+    if (sha256Hex(pw) !== stored) return { ok: false };
+    return { ok: true, upgradeTo: await hashSecret(pw) };
+  }
+  if (pw !== stored) return { ok: false };
+  return { ok: true, upgradeTo: await hashSecret(pw) };
+}
+// 解锁后发给浏览器的通行证：由文件 id + 当前存储值算出，改不了、猜不到
 function unlockToken(id: string, pwHash: string): string {
-  return new Bun.CryptoHasher("sha256").update(`${id}:${pwHash}`).digest("hex");
+  return sha256Hex(`${id}:${pwHash}`);
+}
+
+function isHttps(req: Request): boolean {
+  if (new URL(req.url).protocol === "https:") return true;
+  const xf = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0]!.trim().toLowerCase();
+  return xf === "https";
+}
+function cookieSuffix(req: Request): string {
+  return `HttpOnly; Path=/; SameSite=Lax${isHttps(req) ? "; Secure" : ""}`;
+}
+function adminCookie(req: Request, token: string, maxAge: number): string {
+  return `fs_admin=${token}; ${cookieSuffix(req)}; Max-Age=${maxAge}`;
+}
+function unlockCookie(req: Request, id: string, token: string): string {
+  return `fs_unlock_${id}=${token}; ${cookieSuffix(req)}; Max-Age=86400`;
+}
+function parseCookie(req: Request, name: string): string | null {
+  const m = (req.headers.get("cookie") ?? "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? decodeURIComponent(m[1]!) : null;
+}
+function requestOrigin(req: Request): string {
+  const url = new URL(req.url);
+  const proto = ((req.headers.get("x-forwarded-proto") ?? "").split(",")[0]!.trim() || url.protocol.replace(":", "")).toLowerCase();
+  const host = ((req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? "").split(",")[0]!.trim() || url.host);
+  return `${proto}://${host}`;
+}
+function originOk(req: Request): boolean {
+  const expected = requestOrigin(req);
+  const origin = req.headers.get("origin");
+  if (origin) return origin === expected;
+  const referer = req.headers.get("referer");
+  if (!referer) return true; // 没有 Origin/Referer 时改靠 CSRF token
+  try { return new URL(referer).origin === expected; } catch { return false; }
+}
+function getCsrfToken(req: Request): { token: string; isNew: boolean } {
+  const existing = parseCookie(req, "fs_csrf");
+  if (existing && /^[a-f0-9]{32}$/.test(existing)) return { token: existing, isNew: false };
+  const buf = new Uint8Array(16);
+  crypto.getRandomValues(buf);
+  const token = [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return { token, isNew: true };
+}
+function csrfSetCookie(req: Request, token: string): string {
+  return `fs_csrf=${token}; ${cookieSuffix(req)}; Max-Age=604800`;
+}
+async function csrfOk(req: Request): Promise<boolean> {
+  if (!originOk(req)) return false;
+  const cookie = parseCookie(req, "fs_csrf");
+  if (!cookie) return false;
+  if (req.headers.get("x-csrf-token") === cookie) return true;
+  const ct = req.headers.get("content-type") ?? "";
+  if (ct.includes("application/x-www-form-urlencoded") || ct.includes("multipart/form-data")) {
+    const form = await req.clone().formData().catch(() => null);
+    return String(form?.get("csrf") ?? "") === cookie;
+  }
+  return false;
+}
+function htmlPage(req: Request, html: string, status = 200): Response {
+  const { token, isNew } = getCsrfToken(req);
+  const headers = new Headers({ "content-type": "text/html; charset=utf-8" });
+  if (isNew) headers.append("set-cookie", csrfSetCookie(req, token));
+  return new Response(html, { status, headers });
 }
 
 // 网站登录密码（可选）：存在数据库里，在首页就能设置/修改，不用改代码。
@@ -49,9 +131,7 @@ function adminToken(): string {
 }
 function isAuthed(req: Request): boolean {
   if (!adminPwHash) return true;
-  const cookie = req.headers.get("cookie") ?? "";
-  const token = cookie.match(/fs_admin=([a-f0-9]+)/)?.[1];
-  return token === adminToken();
+  return parseCookie(req, "fs_admin") === adminToken();
 }
 
 function esc(s: string): string {
@@ -250,8 +330,10 @@ async function listFiles(): Promise<FileRow[]> {
   `) as FileRow[];
 }
 
-async function renderHome(url?: URL): Promise<Response> {
-  const pwErr = url?.searchParams.has("pwerr") ?? false;
+async function renderHome(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const csrf = getCsrfToken(req).token;
+  const pwErr = url.searchParams.has("pwerr");
   const files = await listFiles();
   const total = files.reduce((s, f) => s + Number(f.size), 0);
   // 用量条按约 10GB 做视觉参考（免费档出站流量额度），不是桶容量上限
@@ -261,23 +343,21 @@ async function renderHome(url?: URL): Promise<Response> {
       const k = fileKind(f.name);
       // 图片/视频/音频/PDF/文本可以在页面里直接预览
       const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.kind) || f.mime.startsWith("text/");
-      // 旧版密码存的是哈希（64 位十六进制），看不到原文；新版存明文，点查看密码能看
-      const legacyPw = f.password && /^[a-f0-9]{64}$/.test(f.password);
-      const pwDisplay = legacyPw ? "（旧版加密存储，看不到原文，改一次就能看了）" : (f.password ?? "");
       return `<div class="card" data-id="${f.id}" data-locked="${f.password ? "1" : "0"}">
         <div class="tag ${k.cls}">${k.label}</div>
         <div class="meta">
           <div class="fname" title="${esc(f.name)}">${esc(f.name)}</div>
-          <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}${f.password ? " · 有密码" : ""} <span class="pwshow" id="pw-${f.id}" hidden>密码：${esc(pwDisplay)}</span></div>
+          <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}${f.password ? " · 有密码" : ""}</div>
         </div>
         <div class="actions">
           ${canPreview ? `<button type="button" class="btn" onclick="preview('${f.id}','${k.kind}')">预览</button>` : ""}
           <button type="button" class="btn primary" onclick="copyLink('${f.id}')">复制链接</button>
           <a class="btn" href="/f/${f.id}?dl=1">下载</a>
           ${f.password
-            ? `<button type="button" class="btn" onclick="togglePw('${f.id}')" aria-label="查看密码">查看密码</button><button type="button" class="btn" onclick="setFilePassword('${f.id}', true, event)">改密码</button>`
+            ? `<button type="button" class="btn" onclick="setFilePassword('${f.id}', true, event)">改密码</button>`
             : `<button type="button" class="btn" onclick="setFilePassword('${f.id}', false, event)">设密码</button>`}
           <form method="post" action="/delete/${f.id}" class="del-form" onsubmit="return confirm('删除这个文件？')">
+            <input type="hidden" name="csrf" value="${csrf}">
             <button class="btn danger" type="submit">删除</button>
           </form>
         </div>
@@ -291,6 +371,7 @@ async function renderHome(url?: URL): Promise<Response> {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
+<meta name="csrf-token" content="${csrf}">
 <title>文件分享站</title>
 <style>
 ${THEME_CSS}
@@ -304,7 +385,7 @@ ${HOME_CSS}
       <h1>文件分享站</h1>
       <p class="tagline">上传文件，生成分享链接，对方打开即可预览或下载</p>
     </div>
-    ${adminPwHash ? `<form method="post" action="/logout"><button class="btn" type="submit">退出登录</button></form>` : ""}
+    ${adminPwHash ? `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="btn" type="submit">退出登录</button></form>` : ""}
   </header>
 
   <div class="usage">
@@ -324,6 +405,7 @@ ${HOME_CSS}
   <div class="pwrow">
     <span>网站登录密码</span>
     <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
+      <input type="hidden" name="csrf" value="${csrf}">
       ${adminPwHash ? `<input name="old" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码">` : ""}
       <input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后打开首页要先登录，部署完先自己设好"}" aria-label="新密码">
       <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
@@ -374,6 +456,11 @@ ${HOME_CSS}
   </div>
 </div>
 <script>
+  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+  function api(url, opts = {}) {
+    const headers = Object.assign({ 'x-csrf-token': csrfToken }, opts.headers || {});
+    return fetch(url, Object.assign({}, opts, { headers }));
+  }
   const drop = document.getElementById('drop');
   const input = document.getElementById('file');
   const toast = document.getElementById('toast');
@@ -401,11 +488,11 @@ ${HOME_CSS}
     pfill.style.width = '0%';
     try {
       // 直传桶：先向服务器要临时通行证，再把文件直接传进桶，绕开平台 60 秒限制
-      const r = await fetch('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) });
+      const r = await api('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) });
       if (!r.ok) throw new Error('url');
       const { id, url } = await r.json();
       await putDirect(url, file);
-      const c = await fetch('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size }) });
+      const c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size }) });
       if (!c.ok) throw new Error('complete');
       progress.style.display = 'none';
       showToast('上传成功');
@@ -433,6 +520,7 @@ ${HOME_CSS}
     xhr.open('POST', '/upload');
     xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
     xhr.setRequestHeader('x-file-type', file.type || 'application/octet-stream');
+    xhr.setRequestHeader('x-csrf-token', csrfToken);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) pfill.style.width = Math.round(e.loaded / e.total * 100) + '%';
     };
@@ -470,10 +558,6 @@ ${HOME_CSS}
     } else if (fallbackCopy(url)) done();
     else fail();
   }
-  function togglePw(id) {
-    const el = document.getElementById('pw-' + id);
-    el.hidden = !el.hidden;
-  }
   const pwModal = document.getElementById('pw-modal');
   const pwInput = document.getElementById('pw-modal-input');
   const pwClear = document.getElementById('pw-modal-clear');
@@ -503,7 +587,7 @@ ${HOME_CSS}
     pwInput.focus();
   }
   async function submitFilePassword(pw) {
-    const r = await fetch('/set-file-password/' + pwModalId, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+    const r = await api('/set-file-password/' + pwModalId, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw }) });
     if (r.ok) { closePwModal(); showToast(pw ? '密码已更新' : '已取消密码保护'); setTimeout(() => location.reload(), 500); }
     else showToast('设置失败');
   }
@@ -525,7 +609,7 @@ ${HOME_CSS}
       input.focus();
       input.addEventListener('keydown', async (e) => {
         if (e.key !== 'Enter') return;
-        const r = await fetch('/unlock/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: input.value }) });
+        const r = await api('/unlock/' + id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: input.value }) });
         if (r.ok) loadPreview(id, tag);
         else document.getElementById('pv-err').textContent = '密码不对，请再试一次';
       });
@@ -563,7 +647,7 @@ ${HOME_CSS}
 </script>
 </body>
 </html>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+  return htmlPage(req, html);
 }
 
 async function handleUpload(req: Request): Promise<Response> {
@@ -647,7 +731,8 @@ async function handleComplete(req: Request): Promise<Response> {
 }
 
 // 网站登录页：设了登录密码后，没登录的人打开首页先看到这个
-function renderLoginPage(wrong = false): Response {
+function renderLoginPage(req: Request, wrong = false): Response {
+  const csrf = getCsrfToken(req).token;
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -655,6 +740,7 @@ function renderLoginPage(wrong = false): Response {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
+<meta name="csrf-token" content="${csrf}">
 <title>登录 · 文件分享站</title>
 <style>
 ${THEME_CSS}
@@ -668,6 +754,7 @@ ${SHELL_CSS}
     <div class="big">登录文件分享站</div>
     <div class="sub">输入登录密码后才能管理文件</div>
     <form method="post" action="/login">
+      <input type="hidden" name="csrf" value="${csrf}">
       <input type="password" name="password" autocomplete="current-password" placeholder="登录密码" aria-label="登录密码" autofocus>
       <button class="submit" type="submit">登录</button>
     </form>
@@ -676,16 +763,23 @@ ${SHELL_CSS}
 </div>
 </body>
 </html>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+  return htmlPage(req, html);
 }
 
 async function handleLogin(req: Request): Promise<Response> {
   const form = await req.formData().catch(() => null);
   const pw = String(form?.get("password") ?? "");
-  if (!adminPwHash || hashPassword(pw) !== adminPwHash) return renderLoginPage(true);
+  if (!adminPwHash) return renderLoginPage(req, true);
+  const check = await verifySecret(pw, adminPwHash);
+  if (!check.ok) return renderLoginPage(req, true);
+  // 旧版无盐 SHA256 登录成功后升级为加盐哈希，下次仍用同一密码
+  if (check.upgradeTo) {
+    adminPwHash = check.upgradeTo;
+    await sql`INSERT INTO site_config (key, value) VALUES ('admin_password', ${adminPwHash}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+  }
   return new Response(null, {
     status: 303,
-    headers: { location: "/", "set-cookie": `fs_admin=${adminToken()}; HttpOnly; Path=/; Max-Age=604800; SameSite=Lax` },
+    headers: { location: "/", "set-cookie": adminCookie(req, adminToken(), 604800) },
   });
 }
 
@@ -695,31 +789,36 @@ async function handleSetPassword(req: Request): Promise<Response> {
   const form = await req.formData().catch(() => null);
   const oldPw = String(form?.get("old") ?? "");
   const newPw = String(form?.get("new") ?? "");
-  if (adminPwHash && hashPassword(oldPw) !== adminPwHash) {
-    return Response.redirect(new URL("/?pwerr=1", req.url), 303);
+  if (adminPwHash) {
+    const check = await verifySecret(oldPw, adminPwHash);
+    if (!check.ok) return Response.redirect(new URL("/?pwerr=1", req.url), 303);
   }
   if (newPw) {
-    adminPwHash = hashPassword(newPw);
+    adminPwHash = await hashSecret(newPw);
     await sql`INSERT INTO site_config (key, value) VALUES ('admin_password', ${adminPwHash}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     return new Response(null, {
       status: 303,
-      headers: { location: "/", "set-cookie": `fs_admin=${adminToken()}; HttpOnly; Path=/; Max-Age=604800; SameSite=Lax` },
+      headers: { location: "/", "set-cookie": adminCookie(req, adminToken(), 604800) },
     });
   }
   adminPwHash = null;
   await sql`DELETE FROM site_config WHERE key = 'admin_password'`;
-  return Response.redirect(new URL("/", req.url), 303);
-}
-
-function handleLogout(): Response {
   return new Response(null, {
     status: 303,
-    headers: { location: "/", "set-cookie": "fs_admin=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax" },
+    headers: { location: "/", "set-cookie": adminCookie(req, "", 0) },
+  });
+}
+
+function handleLogout(req: Request): Response {
+  return new Response(null, {
+    status: 303,
+    headers: { location: "/", "set-cookie": adminCookie(req, "", 0) },
   });
 }
 
 // 有密码的文件，打开链接先看到这个输密码的页面
-function renderPasswordPage(id: string, name: string, wrong = false): Response {
+function renderPasswordPage(id: string, name: string, req: Request, wrong = false): Response {
+  const csrf = getCsrfToken(req).token;
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -727,6 +826,7 @@ function renderPasswordPage(id: string, name: string, wrong = false): Response {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
+<meta name="csrf-token" content="${csrf}">
 <title>需要密码 · 文件分享站</title>
 <style>
 ${THEME_CSS}
@@ -741,6 +841,7 @@ ${SHELL_CSS}
     <div class="big">这个文件有密码</div>
     <div class="fname">${esc(name)}</div>
     <form method="post" action="/unlock/${id}">
+      <input type="hidden" name="csrf" value="${csrf}">
       <input type="password" name="password" autocomplete="off" placeholder="输入分享密码" aria-label="分享密码" autofocus>
       <button class="submit" type="submit">解锁</button>
     </form>
@@ -749,15 +850,16 @@ ${SHELL_CSS}
 </div>
 </body>
 </html>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+  return htmlPage(req, html);
 }
 
-// 给某个文件设/改/取消分享密码（在文件卡片上操作；存明文，方便点小眼睛查看，忘了也能找回来）
+// 给某个文件设/改/取消分享密码（在文件卡片上操作；新密码哈希存储，无法再查看原文）
 async function handleSetFilePassword(id: string, req: Request): Promise<Response> {
   if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
   const body = (await req.json().catch(() => ({}))) as { password?: string };
   const pw = (body.password ?? "").trim();
-  const rows = (await sql`UPDATE file_meta SET password = ${pw || null} WHERE id = ${id} RETURNING id`) as { id: string }[];
+  const stored = pw ? await hashSecret(pw) : null;
+  const rows = (await sql`UPDATE file_meta SET password = ${stored} WHERE id = ${id} RETURNING id`) as { id: string }[];
   if (rows.length === 0) return Response.json({ error: "文件不存在" }, { status: 404 });
   return Response.json({ ok: true });
 }
@@ -776,18 +878,28 @@ async function handleUnlock(id: string, req: Request): Promise<Response> {
     const form = await req.formData().catch(() => null);
     pw = String(form?.get("password") ?? "");
   }
-  // 新密码存明文直接比；旧版存的是哈希，也认（老文件不用重传）
-  if (!f.password || (pw !== f.password && hashPassword(pw) !== f.password)) {
+  if (!f.password) {
     if (isJson) return Response.json({ error: "密码不对" }, { status: 401 });
-    return renderPasswordPage(id, f.name, true);
+    return renderPasswordPage(id, f.name, req, true);
   }
-  const cookie = `fs_unlock_${id}=${unlockToken(id, f.password)}; HttpOnly; Path=/; Max-Age=86400; SameSite=Lax`;
+  const check = await verifySecret(pw, f.password);
+  if (!check.ok) {
+    if (isJson) return Response.json({ error: "密码不对" }, { status: 401 });
+    return renderPasswordPage(id, f.name, req, true);
+  }
+  // 旧明文/旧 SHA256 解锁成功后升级为哈希，再签发通行证（避免升级后旧 cookie 失效）
+  let stored = f.password;
+  if (check.upgradeTo) {
+    stored = check.upgradeTo;
+    await sql`UPDATE file_meta SET password = ${stored} WHERE id = ${id}`;
+  }
+  const cookie = unlockCookie(req, id, unlockToken(id, stored));
   if (isJson) return Response.json({ ok: true }, { headers: { "set-cookie": cookie } });
   return new Response(null, { status: 303, headers: { location: `/f/${id}`, "set-cookie": cookie } });
 }
 
 // 分享链接打开的页面：先预览，再决定要不要下载（带 ?dl=1 才是直接下载）
-function renderSharePage(id: string, f: { name: string; mime: string; size: number; created_at: string }): Response {
+function renderSharePage(id: string, f: { name: string; mime: string; size: number; created_at: string }, req: Request): Response {
   const k = fileKind(f.name);
   const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.kind) || f.mime.startsWith("text/");
   const view = `/view/${id}`;
@@ -837,7 +949,7 @@ ${SHELL_CSS}
 </div>
 </body>
 </html>`;
-  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+  return htmlPage(req, html);
 }
 
 async function handleDownload(id: string, req: Request, inline: boolean): Promise<Response> {
@@ -856,13 +968,13 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
     const token = cookie.match(new RegExp(`fs_unlock_${id}=([a-f0-9]+)`))?.[1];
     if (token !== unlockToken(id, f.password)) {
       if (inline) return new Response("需要密码", { status: 401 });
-      return renderPasswordPage(id, f.name);
+      return renderPasswordPage(id, f.name, req);
     }
   }
   const obj = s3.file(id);
   if (!(await obj.exists())) return new Response("文件不存在", { status: 404 });
   // 分享链接（/f/ 不带 dl）打开的是预览页；带 ?dl=1 或 /view/ 才真正传文件
-  if (!inline && !new URL(req.url).searchParams.has("dl")) return renderSharePage(id, f);
+  if (!inline && !new URL(req.url).searchParams.has("dl")) return renderSharePage(id, f, req);
   const total = Number(f.size);
   // /f/ 是下载（attachment），/view/ 是预览（inline，浏览器直接打开）
   const disposition = `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`;
@@ -913,12 +1025,18 @@ Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     try {
-      // 登录/退出/设密码不设防（设密码时函数内部会校验旧密码）；分享链接（/f/、/view/、/unlock/）也不设防，别人点开就能看
+      // 所有 POST 都要过 CSRF（双提交 token + Origin/Referer）；分享链接的 GET 仍公开
+      if (req.method === "POST" && !(await csrfOk(req))) {
+        const json = (req.headers.get("content-type") ?? "").includes("application/json") || (req.headers.get("accept") ?? "").includes("application/json") || url.pathname === "/upload";
+        if (json) return Response.json({ error: "请求已过期，请刷新页面后重试" }, { status: 403 });
+        return new Response("请求已过期，请刷新页面后重试", { status: 403 });
+      }
+      // 登录/退出/设密码（设密码时函数内部会校验旧密码）；分享链接（/f/、/view/、/unlock/）也不拦登录
       if (req.method === "POST" && url.pathname === "/login") return await handleLogin(req);
-      if (req.method === "POST" && url.pathname === "/logout") return handleLogout();
+      if (req.method === "POST" && url.pathname === "/logout") return handleLogout(req);
       if (req.method === "POST" && url.pathname === "/set-password") return await handleSetPassword(req);
       // 管理区（首页、上传、删除）要先登录；没设登录密码时 isAuthed 直接放行
-      if (req.method === "GET" && url.pathname === "/") return isAuthed(req) ? await renderHome(url) : renderLoginPage();
+      if (req.method === "GET" && url.pathname === "/") return isAuthed(req) ? await renderHome(req) : renderLoginPage(req);
       if (req.method === "POST" && url.pathname === "/upload") return isAuthed(req) ? await handleUpload(req) : Response.json({ error: "需要先登录" }, { status: 401 });
       if (req.method === "POST" && url.pathname === "/upload-url") return isAuthed(req) ? await handleUploadUrl(req) : Response.json({ error: "需要先登录" }, { status: 401 });
       if (req.method === "POST" && url.pathname === "/complete") return isAuthed(req) ? await handleComplete(req) : Response.json({ error: "需要先登录" }, { status: 401 });
