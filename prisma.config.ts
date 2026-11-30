@@ -5,7 +5,7 @@ import { definePrismaConfig } from "prisma/config";
 
 export default definePrismaConfig({
   composer: composer({
-    entry: "./module.ts",
+    entry: "./module.mjs",
     extensions: [prismaCloud(), nodeBuild()],
     state: prismaState(),
   }),
