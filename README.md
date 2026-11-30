@@ -43,7 +43,7 @@ npx prisma dev
 
 部署卡住了、用着有问题，或者有优化建议（想要什么新功能、哪里不好用），都欢迎到 GitHub 反馈，小白也能提：
 
-1. 打开本仓库页面 https://github.com/KJGX66F/prisma-fileshare ，登录你的 GitHub 账号（没有就先免费注册一个）。
+1. 打开本仓库页面 https://github.com/zztap/wpan-gx ，登录你的 GitHub 账号（没有就先免费注册一个）。
 2. 点仓库上方的 **Issues** 标签，再点绿色的 **New issue** 按钮。
 3. 标题一句话说清问题，正文写清：你做了什么、出现了什么、最好附一张截图。提建议就写清想要什么功能、用来做什么。
 4. 点 **Submit new issue** 提交，作者看到会回复。
