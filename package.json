@@ -10,8 +10,8 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "@prisma/composer": "^0.40.0",
-    "@prisma/composer-prisma-cloud": "^0.40.0",
+    "@prisma/composer": "0.40.0",
+    "@prisma/composer-prisma-cloud": "0.40.0",
     "@prisma/orm-postgres": "8.0.0-rc.25",
     "effect": "4.1.4",
     "pg": "^8.22.0"
@@ -19,7 +19,7 @@
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "@types/pg": "^8.20.0",
-    "prisma": "^8.0.0-rc.36",
+    "prisma": "8.0.0-rc.35",
     "typescript": "^7.0.2"
   },
   "overrides": {
