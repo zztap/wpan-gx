@@ -250,10 +250,26 @@ const HOME_CSS = `.wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 6
   #drop .icon svg { width: 22px; height: 22px; }
   #drop .big { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
   #drop .small { color: var(--muted); font-size: 13px; }
-  #progress { display: none; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; background: var(--panel); font-size: 13px; }
-  #progress .pname { color: var(--muted); margin-bottom: 8px; word-break: break-all; }
-  #pfill-wrap { height: 6px; background: #1a1a1a; border-radius: 99px; overflow: hidden; }
-  #pfill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .2s ease; }
+  .uploads { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; margin-bottom: 16px; background: var(--panel); }
+  .upload-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .upload-item:last-child { border-bottom: 0; }
+  .upload-item .row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 6px; }
+  .upload-item .name { word-break: break-all; color: var(--muted); }
+  .upload-item .st { flex-shrink: 0; color: var(--muted); }
+  .upload-item .st.ok { color: var(--accent); }
+  .upload-item .st.err { color: var(--danger); }
+  .upload-item .bar { height: 6px; background: #1a1a1a; border-radius: 99px; overflow: hidden; }
+  .upload-item .fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .2s ease; }
+  .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
+  .toolbar input[type="search"], .toolbar select {
+    background: #000; border: 1px solid var(--line); border-radius: 8px; color: var(--text);
+    padding: 8px 10px; outline: none; font: inherit; min-width: 0;
+  }
+  .toolbar input[type="search"] { flex: 1 1 180px; }
+  .toolbar select { flex: 0 0 auto; }
+  .toolbar input:focus, .toolbar select:focus { border-color: var(--accent); }
+  .list-count { font-size: 13px; color: var(--muted); margin-left: auto; }
+  .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 8px 0 16px; font-size: 13px; color: var(--muted); }
   .list-title { font-size: 13px; color: var(--muted); margin: 8px 2px 12px; }
   .card { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; transition: border-color .15s; }
   .card:hover { border-color: var(--line-strong); }
@@ -319,6 +335,9 @@ const HOME_CSS = `.wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 6
     .pwrow { flex-direction: column; align-items: stretch; }
     .pwrow form { flex-direction: column; }
     .pwrow form .btn { width: 100%; min-height: 36px; }
+    .toolbar { flex-direction: column; align-items: stretch; }
+    .toolbar .list-count { margin-left: 0; }
+    .toolbar input[type="search"], .toolbar select { width: 100%; }
   }
 `;
 
@@ -343,7 +362,7 @@ async function renderHome(req: Request): Promise<Response> {
       const k = fileKind(f.name);
       // 图片/视频/音频/PDF/文本可以在页面里直接预览
       const canPreview = ["IMG", "VID", "AUD", "PDF"].includes(k.kind) || f.mime.startsWith("text/");
-      return `<div class="card" data-id="${f.id}" data-locked="${f.password ? "1" : "0"}">
+      return `<div class="card" data-id="${f.id}" data-locked="${f.password ? "1" : "0"}" data-name="${esc(f.name)}" data-kind="${k.kind}">
         <div class="tag ${k.cls}">${k.label}</div>
         <div class="meta">
           <div class="fname" title="${esc(f.name)}">${esc(f.name)}</div>
@@ -393,13 +412,13 @@ ${HOME_CSS}
     <div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${usagePct}%"></div></div>
   </div>
 
-  <div id="drop" role="button" tabindex="0" aria-label="上传文件，拖到这里或按回车选择">
+  <div id="drop" role="button" tabindex="0" aria-label="上传一个或多个文件，拖到这里或按回车选择">
     <div class="icon">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
     </div>
     <div class="big">把文件拖到这里，或点击选择</div>
-    <div class="small">支持任意类型 · 单个文件上限 1GB（建议 100MB 以内，传得更快更稳）· 上传后自动生成分享链接</div>
-    <input id="file" type="file" hidden>
+    <div class="small">可一次选择多个文件 · 单个文件上限 1GB（建议 100MB 以内，传得更快更稳）· 上传后自动生成分享链接</div>
+    <input id="file" type="file" multiple hidden>
   </div>
 
   <div class="pwrow">
@@ -413,18 +432,38 @@ ${HOME_CSS}
   </div>
   ${pwErr ? `<div class="pwrow err">当前密码不对，未修改</div>` : ""}
 
-  <div id="progress">
-    <div class="pname" id="pname"></div>
-    <div id="pfill-wrap"><div id="pfill"></div></div>
-  </div>
+  <div id="uploads" class="uploads" hidden></div>
 
   ${files.length === 0 ? `
   <div class="empty">
     <div class="big">还没有文件</div>
     <div>把文件拖到上面，或点击选择上传</div>
   </div>` : `
-  <div class="list-title">文件列表 · 共 ${files.length} 个</div>
-  ${cards}`}
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="搜索文件名" aria-label="搜索文件名">
+    <select id="kind" aria-label="按类型筛选">
+      <option value="">全部类型</option>
+      <option value="IMG">图片</option>
+      <option value="VID">视频</option>
+      <option value="AUD">音频</option>
+      <option value="PDF">PDF</option>
+      <option value="DOC">文档</option>
+      <option value="ZIP">压缩包</option>
+      <option value="APP">应用</option>
+      <option value="BIN">其他</option>
+    </select>
+    <span id="list-count" class="list-count"></span>
+  </div>
+  <div id="file-list">${cards}</div>
+  <div class="empty" id="filter-empty" hidden>
+    <div class="big">没有符合条件的文件</div>
+    <div>试试改一下搜索词或类型筛选</div>
+  </div>
+  <div class="pager" id="pager" hidden>
+    <button type="button" class="btn" id="prev-page">上一页</button>
+    <span id="page-info"></span>
+    <button type="button" class="btn" id="next-page">下一页</button>
+  </div>`}
 
   <footer>知道链接的人都能上传和下载，请不要公开网址。<br>免费档每月下载流量 10GB，超出后当月暂停、下月恢复。</footer>
 </div>
@@ -464,9 +503,7 @@ ${HOME_CSS}
   const drop = document.getElementById('drop');
   const input = document.getElementById('file');
   const toast = document.getElementById('toast');
-  const progress = document.getElementById('progress');
-  const pname = document.getElementById('pname');
-  const pfill = document.getElementById('pfill');
+  const uploads = document.getElementById('uploads');
   let toastTimer;
   function showToast(text) {
     toast.textContent = text;
@@ -478,65 +515,92 @@ ${HOME_CSS}
   drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
-  input.addEventListener('change', () => { if (input.files[0]) upload(input.files[0]); });
-  async function upload(file) {
-    if (file.size > 1024 * 1024 * 1024) { showToast('文件超过 1GB 上限，请换一个小一点的'); return; }
-    if (file.size > 100 * 1024 * 1024) showToast('文件较大，上传可能较慢，请耐心等待');
-    progress.style.display = 'block';
-    pname.textContent = '正在上传 ' + file.name + ' …';
-    pfill.style.width = '0%';
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files.length) uploadAll(e.dataTransfer.files); });
+  input.addEventListener('change', () => { if (input.files.length) uploadAll(input.files); });
+  function addUploadItem(name) {
+    const el = document.createElement('div');
+    el.className = 'upload-item';
+    el.innerHTML = '<div class="row"><span class="name"></span><span class="st">准备中</span></div><div class="bar"><div class="fill"></div></div>';
+    el.querySelector('.name').textContent = name;
+    const fill = el.querySelector('.fill');
+    const st = el.querySelector('.st');
+    uploads.appendChild(el);
+    return {
+      setProgress(p) { fill.style.width = p + '%'; st.textContent = p + '%'; },
+      setDone(text, ok) { if (ok) fill.style.width = '100%'; st.textContent = text; st.className = 'st ' + (ok ? 'ok' : 'err'); }
+    };
+  }
+  async function uploadAll(fileList) {
+    const files = Array.from(fileList);
+    if (!files.length) return;
+    uploads.hidden = false;
+    uploads.innerHTML = '';
+    let ok = 0, fail = 0;
+    for (const file of files) {
+      const item = addUploadItem(file.name);
+      try {
+        if (file.size > 1024 * 1024 * 1024) throw new Error('超过 1GB 上限');
+        await uploadOne(file, item);
+        item.setDone('完成', true);
+        ok++;
+      } catch (err) {
+        item.setDone(err.message || '失败', false);
+        fail++;
+      }
+    }
+    input.value = '';
+    showToast(fail ? ('上传完成：' + ok + ' 个成功，' + fail + ' 个失败') : (ok === 1 ? '上传成功' : '已上传 ' + ok + ' 个文件'));
+    if (ok) setTimeout(() => location.reload(), 800);
+  }
+  async function uploadOne(file, item) {
+    item.setProgress(0);
     try {
       // 直传桶：先向服务器要临时通行证，再把文件直接传进桶，绕开平台 60 秒限制
       const r = await api('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) });
       if (!r.ok) throw new Error('url');
       const { id, url } = await r.json();
-      await putDirect(url, file);
+      await putDirect(url, file, (p) => item.setProgress(p));
       const c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size }) });
-      if (!c.ok) throw new Error('complete');
-      progress.style.display = 'none';
-      showToast('上传成功');
-      setTimeout(() => location.reload(), 500);
+      if (!c.ok) throw new Error('登记失败');
     } catch (e) {
       // 直传不行（比如桶不允许浏览器直传）就走服务器转发
-      uploadViaServer(file);
+      item.setProgress(0);
+      await uploadViaServer(file, (p) => item.setProgress(p));
     }
   }
-  function putDirect(url, file) {
+  function putDirect(url, file, onProgress) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', url);
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) pfill.style.width = Math.round(e.loaded / e.total * 100) + '%';
+        if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100));
       };
       xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error('put')); };
       xhr.onerror = () => reject(new Error('put'));
       xhr.send(file);
     });
   }
-  function uploadViaServer(file) {
-    pfill.style.width = '0%';
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/upload');
-    xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
-    xhr.setRequestHeader('x-file-type', file.type || 'application/octet-stream');
-    xhr.setRequestHeader('x-csrf-token', csrfToken);
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) pfill.style.width = Math.round(e.loaded / e.total * 100) + '%';
-    };
-    xhr.onload = () => {
-      progress.style.display = 'none';
-      if (xhr.status === 200) {
-        showToast('上传成功');
-        setTimeout(() => location.reload(), 500);
-      } else {
-        let msg = '上传失败';
-        try { msg = JSON.parse(xhr.responseText).error || '上传失败'; } catch {}
-        showToast(msg);
-      }
-    };
-    xhr.onerror = () => { progress.style.display = 'none'; showToast('上传失败，请检查网络后重试'); };
-    xhr.send(file);
+  function uploadViaServer(file, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/upload');
+      xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
+      xhr.setRequestHeader('x-file-type', file.type || 'application/octet-stream');
+      xhr.setRequestHeader('x-csrf-token', csrfToken);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100));
+      };
+      xhr.onload = () => {
+        if (xhr.status === 200) resolve();
+        else {
+          let msg = '上传失败';
+          try { msg = JSON.parse(xhr.responseText).error || '上传失败'; } catch {}
+          reject(new Error(msg));
+        }
+      };
+      xhr.onerror = () => reject(new Error('上传失败，请检查网络后重试'));
+      xhr.send(file);
+    });
   }
   function fallbackCopy(text) {
     const ta = document.createElement('textarea');
@@ -644,6 +708,52 @@ ${HOME_CSS}
     if (pwModal.style.display !== 'none') { closePwModal(); return; }
     if (document.getElementById('preview').style.display !== 'none') closePreview();
   });
+  (function initList() {
+    const list = document.getElementById('file-list');
+    if (!list) return;
+    const q = document.getElementById('q');
+    const kind = document.getElementById('kind');
+    const count = document.getElementById('list-count');
+    const empty = document.getElementById('filter-empty');
+    const pager = document.getElementById('pager');
+    const pageInfo = document.getElementById('page-info');
+    const prev = document.getElementById('prev-page');
+    const next = document.getElementById('next-page');
+    const PAGE_SIZE = 20;
+    let page = 1;
+    function apply() {
+      const needle = (q.value || '').trim().toLowerCase();
+      const k = kind.value;
+      const cards = Array.from(list.querySelectorAll('.card'));
+      const matched = cards.filter((c) => {
+        const name = (c.getAttribute('data-name') || '').toLowerCase();
+        const ck = c.getAttribute('data-kind') || '';
+        return (!needle || name.includes(needle)) && (!k || ck === k);
+      });
+      const pages = Math.max(1, Math.ceil(matched.length / PAGE_SIZE));
+      if (page > pages) page = pages;
+      if (page < 1) page = 1;
+      cards.forEach((c) => { c.style.display = 'none'; });
+      const start = (page - 1) * PAGE_SIZE;
+      matched.slice(start, start + PAGE_SIZE).forEach((c) => { c.style.display = ''; });
+      empty.hidden = matched.length !== 0;
+      count.textContent = (needle || k)
+        ? ('显示 ' + matched.length + ' / 共 ' + cards.length + ' 个')
+        : ('共 ' + cards.length + ' 个');
+      const needPager = matched.length > PAGE_SIZE;
+      pager.hidden = !needPager;
+      if (needPager) {
+        pageInfo.textContent = page + ' / ' + pages;
+        prev.disabled = page <= 1;
+        next.disabled = page >= pages;
+      }
+    }
+    q.addEventListener('input', () => { page = 1; apply(); });
+    kind.addEventListener('change', () => { page = 1; apply(); });
+    prev.addEventListener('click', () => { page--; apply(); });
+    next.addEventListener('click', () => { page++; apply(); });
+    apply();
+  })();
 </script>
 </body>
 </html>`;
