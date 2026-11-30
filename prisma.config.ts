@@ -6,7 +6,7 @@ import { definePrismaConfig } from "prisma/config";
 export default definePrismaConfig({
   composer: composer({
     entry: "./module.mjs",
-    extensions: [prismaCloud({ region: "ap-southeast-1" }), nodeBuild()],
+    extensions: [prismaCloud(), nodeBuild()],
     state: prismaState(),
   }),
 });
