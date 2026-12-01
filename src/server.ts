@@ -505,13 +505,12 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 8px 0 16px; font-size: 13px; color: var(--muted); }
   .pager[hidden], .empty[hidden] { display: none; }
   .list-title { font-size: 13px; color: var(--muted); margin: 8px 2px 12px; }
-  .card { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--card-radius); padding: 14px 16px; margin-bottom: 10px; transition: border-color .15s; box-shadow: var(--card-shadow); }
+  .card { position: relative; display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--card-radius); padding: 14px 16px; margin-bottom: 10px; transition: border-color .15s; box-shadow: var(--card-shadow); overflow: visible; }
   .card:hover { border-color: var(--line-strong); }
   @media (max-width: 640px) {
     .card { flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; }
     .meta { flex: 1 1 calc(100% - 52px); }
     .actions { flex: 1 1 100%; width: 100%; }
-    .actions .btn, .actions .move-select { flex: 1 1 calc(50% - 8px); max-width: none; }
   }
   .tag { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 4px 8px; border: 1px solid; border-radius: var(--tag-radius); }
   .tag.img { color: #d6b896; border-color: #3d3428; background: #16120e; }
@@ -535,9 +534,51 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .meta { flex: 1; min-width: 0; }
   .fname { font-size: 14.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .fsub { font-size: 12px; color: var(--muted); margin-top: 3px; }
-  .actions { display: flex; gap: 8px; flex-shrink: 0; flex-wrap: wrap; }
-  .actions .del-form { display: flex; margin: 0; flex: 1 1 auto; }
-  .actions .del-form .btn { width: 100%; }
+  .actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: nowrap; }
+  .actions .btn,
+  .actions a.btn,
+  .actions .more-btn { width: auto !important; max-width: none; flex: 0 0 auto; white-space: nowrap; }
+  .actions .btn.primary { flex: 1 1 auto; min-width: 5.5em; }
+  .more-btn {
+    width: 36px; min-width: 36px; height: 36px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-weight: 700; letter-spacing: 0;
+  }
+  .more-dots { font-size: 18px; line-height: 1; transform: translateY(-1px); }
+  .card-menu {
+    position: absolute; right: 12px; top: calc(100% - 8px);
+    z-index: 45; min-width: 200px; max-width: min(260px, calc(100vw - 28px));
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15,23,42,0.04);
+    padding: 6px;
+  }
+  html[data-theme="dark"] .card-menu {
+    box-shadow: 0 12px 32px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,0.04);
+  }
+  .card-menu[hidden] { display: none; }
+  .menu-label {
+    font-size: 11px; font-weight: 600; color: var(--muted);
+    padding: 6px 12px 4px; letter-spacing: .02em;
+  }
+  .menu-item {
+    display: flex; align-items: center; width: 100%;
+    border: 0; background: transparent; color: var(--text);
+    text-align: left; padding: 10px 12px; border-radius: 8px;
+    font-size: 14px; line-height: 1.3; cursor: pointer; font: inherit;
+  }
+  .menu-item:hover, .menu-item:focus-visible { background: var(--btn-hover); outline: none; }
+  .menu-item.danger { color: var(--danger); }
+  .menu-item.danger:hover, .menu-item.danger:focus-visible { background: var(--danger-dim); }
+  .menu-item.menu-back { color: var(--muted); font-size: 13px; }
+  .menu-panel[hidden] { display: none; }
+  .card-menu .del-form { display: block; width: 100%; margin: 0; }
+  .card-menu .del-form .menu-item { width: 100%; }
+  @media (max-width: 640px) {
+    .actions .btn, .actions a.btn { min-height: 40px; }
+    .more-btn { flex: 0 0 40px; width: 40px; min-width: 40px; height: 40px; padding: 0; }
+  }
   .empty { text-align: center; color: var(--muted); padding: 40px 16px 20px; font-size: 14px; }
   .empty .big { color: var(--text); font-size: 15px; font-weight: 600; margin-bottom: 6px; }
   footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 24px; line-height: 1.8; padding-bottom: 8px; }
@@ -589,9 +630,6 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
     .header-inner { flex-direction: column; align-items: stretch; }
     .header-actions { flex-wrap: wrap; }
     .card { flex-wrap: wrap; }
-    .actions { display: grid; grid-template-columns: repeat(2, 1fr); width: 100%; }
-    .actions .btn, .actions .del-form { width: 100%; min-height: 36px; }
-    .actions .del-form { display: flex; flex: initial; }
     h1 { font-size: 22px; }
     .pwrow { flex-direction: column; align-items: stretch; }
     .pwrow form { flex-direction: column; }
@@ -601,7 +639,6 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
     .toolbar input[type="search"], .toolbar select { width: 100%; }
     .upload-target { align-items: stretch; flex-direction: column; }
     .upload-target select { width: 100%; min-width: 0; }
-    .actions .move-select { width: 100%; max-width: none; min-height: 36px; }
   }
   .upload-block {
     border: 1px dashed var(--line-strong);
@@ -660,13 +697,6 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .new-folder-btn { width: 100%; margin-top: 10px; border-style: dashed; color: var(--muted); background: transparent; }
   .new-folder-btn:hover { color: var(--text); border-color: var(--accent); background: var(--accent-dim); }
   .folder-selected-bar { display: none; }
-  .move-select {
-    display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--panel-2);
-    border-radius: 7px; padding: 7px 8px; font-size: 13px; line-height: 1.3; cursor: pointer; color: var(--text);
-    max-width: 128px;
-  }
-  .move-select:hover { border-color: var(--line-strong); background: var(--btn-hover); }
-  .move-select:focus { outline: none; border-color: var(--accent); }
   .tag.web { color: #a8c8bc; border-color: #2c3a36; background: #101614; }
   html[data-theme="light"] .tag.web { color: #3d5a52; border-color: #cfe0da; background: #eef6f3; }
   .modal-body .hint strong { color: var(--text); font-weight: 600; }
@@ -901,9 +931,6 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
       line-height: 1.3;
     }
     .card { flex-direction: column; align-items: stretch; gap: 10px; }
-    .actions { display: grid; grid-template-columns: repeat(2, 1fr); width: 100%; gap: 8px; }
-    .actions .btn, .actions .del-form, .actions .move-select { width: 100%; min-height: 40px; }
-    .actions .del-form { display: flex; flex: initial; }
     .fname { max-width: 100%; }
     .folder-item .folder-main { min-height: 40px; padding: 8px 14px; }
     .new-folder-btn { min-height: 40px; padding: 8px 14px; }
@@ -1075,17 +1102,27 @@ async function renderHome(req: Request): Promise<Response> {
           <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}${f.password ? " · 有密码" : ""}<span class="folder-mark"> · ${esc(folderLabel)}</span></div>
         </div>
         <div class="actions">
-          ${canPreview ? `<button type="button" class="btn" onclick="preview('${f.id}','${k.kind}')">预览</button>` : ""}
           <button type="button" class="btn primary" onclick="copyLink('${f.id}')">复制链接</button>
           <a class="btn" href="/f/${f.id}?dl=1">下载</a>
-          ${f.password
-            ? `<button type="button" class="btn manage-only" onclick="setFilePassword('${f.id}', true, event)">改密码</button>`
-            : `<button type="button" class="btn manage-only" onclick="setFilePassword('${f.id}', false, event)">设密码</button>`}
-          <select class="move-select manage-only" aria-label="移动 ${esc(f.name)} 到文件夹"></select>
-          <form method="post" action="/delete/${f.id}" class="del-form manage-only" onsubmit="return confirm('删除这个文件？')">
-            <input type="hidden" name="csrf" value="${csrf}">
-            <button class="btn danger" type="submit">删除</button>
-          </form>
+          <button type="button" class="btn more-btn manage-only" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" data-act="more">
+            <span class="more-dots" aria-hidden="true">⋯</span>
+          </button>
+        </div>
+        <div class="card-menu manage-only" role="menu" hidden>
+          <div class="menu-panel" data-panel="root">
+            ${canPreview ? `<button type="button" class="menu-item" role="menuitem" data-act="preview">预览</button>` : ""}
+            <button type="button" class="menu-item" role="menuitem" data-act="password">${f.password ? "改密码" : "设密码"}</button>
+            <button type="button" class="menu-item" role="menuitem" data-act="move" aria-haspopup="true">移动到…</button>
+            <form method="post" action="/delete/${f.id}" class="del-form" onsubmit="return confirm('删除这个文件？')">
+              <input type="hidden" name="csrf" value="${csrf}">
+              <button class="menu-item danger" role="menuitem" type="submit">删除</button>
+            </form>
+          </div>
+          <div class="menu-panel" data-panel="move" hidden>
+            <button type="button" class="menu-item menu-back" data-act="move-back">← 返回</button>
+            <div class="menu-label">移动到</div>
+            <div class="move-list"></div>
+          </div>
         </div>
       </div>`;
     })
@@ -1754,26 +1791,80 @@ ${HEADER_CSS}
       Array.from(uploadSelect.options).forEach(function (opt, i) { opt.textContent = options[i][1]; });
       uploadSelect.value = options.some(function (pair) { return pair[0] === cur; }) ? cur : 'auto';
     }
-    function fillMoveSelect(sel, current) {
-      const opts = [['uncat', '未分类']].concat(customFolders().map(function (f) { return [f.id, f.name]; }));
-      sel.innerHTML = '<option value="" selected hidden>移动到…</option>' + opts.filter(function (pair) {
-        return pair[0] !== current;
-      }).map(function (pair) {
-        return '<option value="' + pair[0] + '"></option>';
-      }).join('');
-      const visible = opts.filter(function (pair) { return pair[0] !== current; });
-      Array.from(sel.options).forEach(function (opt, i) {
-        if (i === 0) return;
-        opt.textContent = visible[i - 1][1];
-      });
-      sel.value = '';
+    function moveFolderOptions(current) {
+      return [['uncat', '未分类']].concat(customFolders().map(function (f) { return [f.id, f.name]; }))
+        .filter(function (pair) { return pair[0] !== current; });
     }
-    function refreshAllMoveSelects() {
-      if (!list) return;
-      list.querySelectorAll('.card').forEach(function (card) {
-        const sel = card.querySelector('.move-select');
-        if (sel) fillMoveSelect(sel, card.dataset.folder);
+    function fillMoveMenu(card) {
+      const box = card.querySelector('.move-list');
+      if (!box) return;
+      box.textContent = '';
+      moveFolderOptions(card.dataset.folder).forEach(function (pair) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'menu-item';
+        b.setAttribute('role', 'menuitem');
+        b.dataset.act = 'move-to';
+        b.dataset.folder = pair[0];
+        b.textContent = pair[1];
+        box.appendChild(b);
       });
+    }
+    function refreshAllMoveMenus() {
+      if (!list) return;
+      list.querySelectorAll('.card').forEach(fillMoveMenu);
+    }
+    var openCardMenu = null;
+    function closeCardMenu() {
+      document.querySelectorAll('.card-menu').forEach(function (menu) {
+        menu.hidden = true;
+        var root = menu.querySelector('[data-panel="root"]');
+        var move = menu.querySelector('[data-panel="move"]');
+        if (root) root.hidden = false;
+        if (move) move.hidden = true;
+      });
+      document.querySelectorAll('.more-btn[aria-expanded="true"]').forEach(function (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+      });
+      var prev = openCardMenu;
+      openCardMenu = null;
+      return prev;
+    }
+    function showMenuPanel(menu, name) {
+      menu.querySelectorAll('.menu-panel').forEach(function (p) { p.hidden = p.dataset.panel !== name; });
+      var first = menu.querySelector('.menu-panel:not([hidden]) .menu-item');
+      if (first) first.focus();
+    }
+    function openCardMore(card, btn) {
+      var already = openCardMenu === card;
+      closeCardMenu();
+      if (already) { btn.focus(); return; }
+      var menu = card.querySelector('.card-menu');
+      if (!menu) return;
+      fillMoveMenu(card);
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      openCardMenu = card;
+      showMenuPanel(menu, 'root');
+    }
+    async function moveCardTo(card, dest) {
+      if (!requireManage()) return;
+      var r = await api('/move-file/' + encodeURIComponent(card.dataset.id), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder_id: dest === 'uncat' ? null : dest })
+      });
+      if (!r.ok) {
+        var msg = '移动失败';
+        try { msg = (await r.json()).error || msg; } catch (err) {}
+        showToast(msg);
+        return;
+      }
+      card.dataset.folder = dest;
+      var mark = card.querySelector('.folder-mark');
+      if (mark) mark.textContent = ' · ' + folderName(dest);
+      refreshAllMoveMenus();
+      recount();
+      apply();
+      showToast('已移到「' + folderName(dest) + '」');
     }
     function recount() {
       const cards = list ? Array.from(list.querySelectorAll('.card')) : [];
@@ -1888,7 +1979,7 @@ ${HEADER_CSS}
       if (item) item.remove();
       closeDelete();
       refreshUploadOptions(uploadSelect && uploadSelect.value === id ? 'auto' : undefined);
-      refreshAllMoveSelects();
+      refreshAllMoveMenus();
       recount();
       selectFolder(currentFolder === id ? 'uncat' : currentFolder, false);
       showToast('文件夹已删除，文件已移到「未分类」');
@@ -1950,7 +2041,7 @@ ${HEADER_CSS}
           m.textContent = ' · ' + name;
         });
         refreshUploadOptions(uploadSelect ? uploadSelect.value : undefined);
-        refreshAllMoveSelects();
+        refreshAllMoveMenus();
         if (currentFolder === renameId) selBarName.textContent = '已选「' + name + '」';
         showToast('已重命名为「' + name + '」');
       } else {
@@ -1982,7 +2073,7 @@ ${HEADER_CSS}
         item.querySelector('[data-act="delete"]').setAttribute('aria-label', '删除 ' + data.name);
         folderList.appendChild(item);
         refreshUploadOptions(uploadSelect ? uploadSelect.value : undefined);
-        refreshAllMoveSelects();
+        refreshAllMoveMenus();
         showToast('已新建「' + data.name + '」');
       }
       closeName();
@@ -2003,29 +2094,76 @@ ${HEADER_CSS}
       if (e.target.closest('.folder-main')) selectFolder(item.dataset.folder, true);
     });
 
-    if (list) list.addEventListener('change', async function (e) {
-      const sel = e.target.closest('.move-select');
-      if (!sel || !sel.value) return;
-      if (!requireManage()) { fillMoveSelect(sel, sel.closest('.card')?.dataset.folder); return; }
-      const card = sel.closest('.card');
-      const dest = sel.value;
-      const r = await api('/move-file/' + encodeURIComponent(card.dataset.id), {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ folder_id: dest === 'uncat' ? null : dest })
-      });
-      if (!r.ok) {
-        let msg = '移动失败';
-        try { msg = (await r.json()).error || msg; } catch (err) {}
-        showToast(msg);
-        fillMoveSelect(sel, card.dataset.folder);
+    if (list) list.addEventListener('click', function (e) {
+      var actEl = e.target.closest('[data-act]');
+      if (!actEl) {
+        if (!e.target.closest('.card-menu') && !e.target.closest('.more-btn')) closeCardMenu();
         return;
       }
-      card.dataset.folder = dest;
-      const mark = card.querySelector('.folder-mark');
-      if (mark) mark.textContent = ' · ' + folderName(dest);
-      refreshAllMoveSelects();
-      recount();
-      apply();
-      showToast('已移到「' + folderName(dest) + '」');
+      var act = actEl.dataset.act;
+      var card = actEl.closest('.card');
+      if (act === 'more') {
+        e.preventDefault();
+        e.stopPropagation();
+        openCardMore(card, actEl);
+        return;
+      }
+      if (act === 'password') {
+        e.preventDefault();
+        closeCardMenu();
+        setFilePassword(card.dataset.id, card.dataset.locked === '1', e);
+        return;
+      }
+      if (act === 'preview') {
+        e.preventDefault();
+        closeCardMenu();
+        preview(card.dataset.id, card.dataset.kind);
+        return;
+      }
+      if (act === 'move') {
+        e.preventDefault();
+        showMenuPanel(actEl.closest('.card-menu'), 'move');
+        return;
+      }
+      if (act === 'move-back') {
+        e.preventDefault();
+        showMenuPanel(actEl.closest('.card-menu'), 'root');
+        return;
+      }
+      if (act === 'move-to') {
+        e.preventDefault();
+        var dest = actEl.dataset.folder;
+        closeCardMenu();
+        moveCardTo(card, dest);
+        return;
+      }
+    });
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.card-menu') && !e.target.closest('.more-btn')) closeCardMenu();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (!openCardMenu) return;
+      if (e.key === 'Escape') {
+        var btn = openCardMenu.querySelector('.more-btn');
+        closeCardMenu();
+        if (btn) btn.focus();
+        e.preventDefault();
+        return;
+      }
+      var menu = openCardMenu.querySelector('.card-menu');
+      if (!menu || menu.hidden) return;
+      var panel = menu.querySelector('.menu-panel:not([hidden])');
+      var items = panel ? Array.from(panel.querySelectorAll('.menu-item')) : [];
+      if (!items.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var i = items.indexOf(document.activeElement);
+        var next = e.key === 'ArrowDown'
+          ? items[(i + 1) % items.length]
+          : items[(i - 1 + items.length) % items.length];
+        next.focus();
+      } else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
     });
 
     if (q) q.addEventListener('input', function () { page = 1; apply(); });
@@ -2034,7 +2172,7 @@ ${HEADER_CSS}
     if (next) next.addEventListener('click', function () { page++; apply(); });
 
     refreshUploadOptions('auto');
-    refreshAllMoveSelects();
+    refreshAllMoveMenus();
     recount();
     selectFolder('all', true);
   })();
