@@ -381,17 +381,42 @@ input::placeholder { color: var(--placeholder); }
 .btn.danger:hover { border-color: var(--danger); background: var(--danger-dim); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .theme-switch {
-  display: inline-flex; align-items: center; padding: 3px;
-  border: 1px solid var(--line); border-radius: 999px;
-  background: var(--switch-bg); gap: 1px;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 0; border: 0; border-radius: 0; background: transparent; flex-shrink: 0;
 }
 .theme-switch button {
-  border: 0; background: transparent; color: var(--muted);
-  padding: 5px 11px; border-radius: 999px; font-size: 12px;
-  line-height: 1.3; cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  padding: 7px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
+.theme-switch button:hover { border-color: var(--accent); }
 .theme-switch button[aria-checked="true"] {
-  background: var(--switch-active-bg); color: var(--switch-active-fg); font-weight: 600;
+  background: var(--switch-active-bg);
+  color: var(--switch-active-fg);
+  border-color: transparent;
+  font-weight: 700;
+}
+.theme-switch .ico,
+.theme-switch .ico svg,
+.theme-switch svg {
+  width: 14px; height: 14px; display: block; flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .theme-switch { gap: 6px; }
+  .theme-switch button {
+    padding: 0; width: 40px; height: 40px; min-width: 40px; min-height: 40px;
+    border-radius: 12px;
+  }
+  .theme-switch .lbl { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -399,12 +424,21 @@ input::placeholder { color: var(--placeholder); }
 `;
 
 
-const SHELL_CSS = `body { display: flex; align-items: center; justify-content: center; padding: 72px 16px 24px; }
+const SHELL_CSS = `body {
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 64px 20px 32px; min-height: 100vh;
+}
 html[data-theme="light"] body::before {
-  content: ""; position: fixed; inset: 0 auto auto 0; right: 0; height: 240px;
+  content: ""; position: fixed; inset: 0 auto auto 0; right: 0; height: 160px;
   background: var(--header-gradient); pointer-events: none; z-index: 0;
 }
 .page-bar { position: fixed; top: 16px; right: 16px; z-index: 10; }
+@media (max-width: 640px) {
+  body { padding: 58px 14px 28px; }
+  html[data-theme="light"] body::before { height: 120px; }
+  .page-bar { top: 10px; right: 10px; }
+  .body { padding: 22px 16px 24px; }
+}
 .win {
   position: relative; z-index: 1;
   width: min(var(--win-w, 440px), 100%);
@@ -473,6 +507,12 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .list-title { font-size: 13px; color: var(--muted); margin: 8px 2px 12px; }
   .card { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--card-radius); padding: 14px 16px; margin-bottom: 10px; transition: border-color .15s; box-shadow: var(--card-shadow); }
   .card:hover { border-color: var(--line-strong); }
+  @media (max-width: 640px) {
+    .card { flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; }
+    .meta { flex: 1 1 calc(100% - 52px); }
+    .actions { flex: 1 1 100%; width: 100%; }
+    .actions .btn, .actions .move-select { flex: 1 1 calc(50% - 8px); max-width: none; }
+  }
   .tag { flex-shrink: 0; font-size: 11px; font-weight: 600; padding: 4px 8px; border: 1px solid; border-radius: var(--tag-radius); }
   .tag.img { color: #d6b896; border-color: #3d3428; background: #16120e; }
   .tag.vid { color: #c9b0d4; border-color: #3a2f40; background: #151018; }
@@ -501,9 +541,13 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .empty { text-align: center; color: var(--muted); padding: 40px 16px 20px; font-size: 14px; }
   .empty .big { color: var(--text); font-size: 15px; font-weight: 600; margin-bottom: 6px; }
   footer { text-align: center; color: var(--faint); font-size: 12px; margin-top: 24px; line-height: 1.8; padding-bottom: 8px; }
-  #toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%) translateY(12px); background: var(--panel-2); color: var(--text); border: 1px solid var(--line-strong); padding: 10px 18px; border-radius: 8px; font-size: 13.5px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 90vw; text-align: center; z-index: 60; }
+  #toast { position: fixed; left: 50%; bottom: max(28px, calc(16px + env(safe-area-inset-bottom, 0px))); transform: translateX(-50%) translateY(12px); background: var(--panel-2); color: var(--text); border: 1px solid var(--line-strong); padding: 10px 18px; border-radius: 8px; font-size: 13.5px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; max-width: 90vw; text-align: center; z-index: 60; }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   .pv-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.82); z-index: 70; display: flex; align-items: center; justify-content: center; padding: 18px; }
+  @media (max-width: 640px) {
+    .pv-overlay { padding: 12px; align-items: flex-end; }
+    .pv-win, .modal-win { width: 100%; max-height: min(92vh, calc(100vh - 24px)); }
+  }
   .pv-win { width: min(880px, 100%); max-height: 92vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--card-radius); overflow: hidden; }
   .pv-bar { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--panel-2); border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
   .pv-bar #pv-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 550; }
@@ -706,34 +750,6 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
     margin-top: 1px;
   }
 
-  .theme-switch {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 0; border: 0; border-radius: 0; background: transparent; flex-shrink: 0;
-  }
-  .theme-switch button {
-    border: 1px solid var(--line-strong);
-    background: var(--panel);
-    color: var(--text);
-    padding: 7px 12px;
-    border-radius: 12px;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.3;
-    cursor: pointer;
-    white-space: nowrap;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  }
-  .theme-switch button:hover { border-color: var(--accent); }
-  .theme-switch button[aria-checked="true"] {
-    background: var(--switch-active-bg);
-    color: var(--switch-active-fg);
-    border-color: transparent;
-    font-weight: 700;
-  }
-  .theme-switch .ico { width: 14px; height: 14px; display: block; flex-shrink: 0; }
-  .theme-switch .ico svg { width: 14px; height: 14px; display: block; }
-
   .hero {
     position: relative;
     overflow: hidden;
@@ -857,12 +873,6 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
     .brand-mark svg { width: 28px; height: 28px; }
     .brand-text .logo { font-size: 16px; }
     .brand-text .sub-logo { font-size: 11px; }
-    .theme-switch { gap: 6px; }
-    .theme-switch button {
-      padding: 0; width: 40px; height: 40px; min-width: 40px; min-height: 40px;
-      border-radius: 12px;
-    }
-    .theme-switch .lbl { display: none; }
     .hero { padding: 12px 14px 10px; border-radius: 14px; margin-bottom: 10px; }
     .hero h2 { font-size: 20px; }
     .hero-lead { font-size: 13px; margin-bottom: 0; }
@@ -964,9 +974,9 @@ const THEME_BOOT_SCRIPT = `<script>
 </script>`;
 
 const THEME_SWITCH_HTML = `<div class="theme-switch" role="radiogroup" aria-label="主题">
-  <button type="button" role="radio" data-mode="system"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/></svg></span><span class="lbl">跟随系统</span></button>
-  <button type="button" role="radio" data-mode="light"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg></span><span class="lbl">亮色</span></button>
-  <button type="button" role="radio" data-mode="dark"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg></span><span class="lbl">暗色</span></button>
+  <button type="button" role="radio" data-mode="system"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/></svg></span><span class="lbl">跟随系统</span></button>
+  <button type="button" role="radio" data-mode="light"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg></span><span class="lbl">亮色</span></button>
+  <button type="button" role="radio" data-mode="dark"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg></span><span class="lbl">暗色</span></button>
 </div>`;
 
 const THEME_SWITCH_SCRIPT = `<script>
@@ -2233,6 +2243,38 @@ async function handleUploadAbort(req: Request): Promise<Response> {
 }
 
 // 网站登录页：设了登录密码后，没登录的人打开首页先看到这个
+function renderNoticePage(req: Request, title: string, heading: string, message: string, status = 404): Response {
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+${THEME_BOOT_SCRIPT}
+<meta name="theme-color" content="#000000">
+<title>${esc(title)}</title>
+<style>
+${THEME_CSS}
+${SHELL_CSS}
+  .body { text-align: center; }
+  .sub { margin-bottom: 22px; }
+  a.submit { display: block; text-decoration: none; box-sizing: border-box; }
+</style>
+</head>
+<body>
+<div class="page-bar">${THEME_SWITCH_HTML}</div>
+<div class="win">
+  <div class="body">
+    <div class="big">${esc(heading)}</div>
+    <p class="sub">${esc(message)}</p>
+    <a class="submit" href="/">回到首页</a>
+  </div>
+</div>
+${THEME_SWITCH_SCRIPT}
+</body>
+</html>`;
+  return htmlPage(req, html, status);
+}
+
 function renderLoginPage(req: Request, wrong = false): Response {
   const csrf = getCsrfToken(req).token;
   const html = `<!DOCTYPE html>
@@ -2423,7 +2465,7 @@ async function handleSetFilePassword(id: string, req: Request): Promise<Response
 // 输对密码后给浏览器发一张通行证（cookie），之后下载/预览就不再拦
 async function handleUnlock(id: string, req: Request): Promise<Response> {
   const rows = (await sql`SELECT name, password FROM file_meta WHERE id = ${id}`) as { name: string; password: string | null }[];
-  if (rows.length === 0) return new Response("文件不存在", { status: 404 });
+  if (rows.length === 0) return renderNoticePage(req, "文件不存在", "没有找到这个文件", "链接可能已失效，或文件已被删除。", 404);
   const f = rows[0]!;
   const isJson = (req.headers.get("content-type") ?? "").includes("application/json");
   let pw = "";
@@ -2518,7 +2560,7 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
     created_at: string;
     password: string | null;
   }[];
-  if (rows.length === 0) return new Response("文件不存在", { status: 404 });
+  if (rows.length === 0) return renderNoticePage(req, "文件不存在", "没有找到这个文件", "链接可能已失效，或文件已被删除。", 404);
   const f = rows[0]!;
   // 有密码的文件：先看浏览器有没有解锁通行证，没有就先让输密码
   if (f.password) {
@@ -2530,7 +2572,7 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
     }
   }
   const obj = s3.file(id);
-  if (!(await obj.exists())) return new Response("文件不存在", { status: 404 });
+  if (!(await obj.exists())) return renderNoticePage(req, "文件不存在", "没有找到这个文件", "链接可能已失效，或文件已被删除。", 404);
   // 分享链接（/f/ 不带 dl）打开的是预览页；带 ?dl=1 或 /view/ 才真正传文件
   if (!inline && !new URL(req.url).searchParams.has("dl")) return renderSharePage(id, f, req);
   const total = Number(f.size);
@@ -2614,12 +2656,12 @@ Bun.serve({
       if (req.method === "POST" && url.pathname.startsWith("/delete/")) {
         if (!isAuthed(req)) return denyManage();
         const id = url.pathname.slice(8);
-        if (!isFolderId(id)) return new Response("Not Found", { status: 404 });
+        if (!isFolderId(id)) return renderNoticePage(req, "没有找到", "没有找到这个页面", "链接可能已失效，或页面不存在。", 404);
         await sql`DELETE FROM file_meta WHERE id = ${id}`;
         await s3.delete(id);
         return redirectTo(req, "/");
       }
-      return new Response("Not Found", { status: 404 });
+      return renderNoticePage(req, "没有找到", "没有找到这个页面", "链接可能已失效，或页面不存在。", 404);
     } catch (e) {
       console.error(e);
       const path = url.pathname;
@@ -2633,7 +2675,7 @@ Bun.serve({
         path.startsWith("/delete/")
       );
       if (isApi) return Response.json({ error: "服务器出错了，稍后再试" }, { status: 500 });
-      return new Response("服务器出错了，稍后再试", { status: 500 });
+      return renderNoticePage(req, "出错了", "服务器出错了", "请稍后再试，或回到首页。", 500);
     }
   },
 });
