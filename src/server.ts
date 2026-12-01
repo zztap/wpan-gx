@@ -964,8 +964,25 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
       padding: 8px 10px;
       line-height: 1.3;
     }
-    .card { flex-direction: column; align-items: stretch; gap: 10px; }
-    .fname { max-width: 100%; }
+    .card { flex-direction: column; align-items: stretch; gap: 10px; max-width: 100%; min-width: 0; }
+    .meta { flex: 0 1 auto; width: 100%; max-width: 100%; min-width: 0; }
+    .tag { align-self: flex-start; max-width: 100%; }
+    .fname {
+      max-width: 100%;
+      white-space: normal;
+      overflow: visible;
+      text-overflow: unset;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .fsub { overflow-wrap: anywhere; word-break: break-word; }
+    .side-file {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    #file-list, .files { max-width: 100%; min-width: 0; }
+    html { overflow-x: hidden; }
     .folder-item .folder-main { min-height: 40px; padding: 8px 14px; }
     .new-folder-btn { min-height: 40px; padding: 8px 14px; }
     .folders-scroll { gap: 8px; }
