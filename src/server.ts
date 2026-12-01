@@ -1119,7 +1119,9 @@ const SUBPAGE_CHROME_CSS = `
   html[data-theme="light"] body::before { display: none; }
   .wrap { max-width: 1080px; margin: 0 auto; padding: 16px 20px 64px; }
   .win { margin: 8px auto 0; }
-  a.brand { text-decoration: none; color: inherit; }
+  a.brand { text-decoration: none; color: inherit; cursor: pointer; }
+  a.brand:hover .logo, a.brand:focus-visible .logo { color: var(--accent); }
+  a.brand:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
   @media (max-width: 640px) {
     .wrap { padding: 12px 14px 48px; max-width: 100%; }
     body { overflow-x: hidden; }
@@ -1143,7 +1145,7 @@ function siteNavHtml(req: Request, kind: "home" | "sub" = "sub"): string {
       : `<a class="auth-btn primary" href="/?login=1">登录</a>`;
   }
   const brandTag = kind === "home" ? "div" : "a";
-  const brandAttr = kind === "home" ? ' class="brand"' : ' class="brand" href="/"';
+  const brandAttr = kind === "home" ? ' class="brand"' : ' class="brand" href="/" title="返回首页" aria-label="返回首页"';
   return `<header class="site-nav">
     <div class="nav-inner">
       <${brandTag}${brandAttr}>
