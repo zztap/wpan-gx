@@ -114,13 +114,22 @@ function originOk(req: Request): boolean {
   if (!referer) return true; // 没有 Origin/Referer 时改靠 CSRF token
   try { return new URL(referer).origin === expected; } catch { return false; }
 }
+const csrfForRequest = new WeakMap<Request, { token: string; isNew: boolean }>();
 function getCsrfToken(req: Request): { token: string; isNew: boolean } {
+  const cached = csrfForRequest.get(req);
+  if (cached) return cached;
   const existing = parseCookie(req, "fs_csrf");
-  if (existing && /^[a-f0-9]{32}$/.test(existing)) return { token: existing, isNew: false };
-  const buf = new Uint8Array(16);
-  crypto.getRandomValues(buf);
-  const token = [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return { token, isNew: true };
+  let result: { token: string; isNew: boolean };
+  if (existing && /^[a-f0-9]{32}$/.test(existing)) {
+    result = { token: existing, isNew: false };
+  } else {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    const token = [...buf].map((b) => b.toString(16).padStart(2, "0")).join("");
+    result = { token, isNew: true };
+  }
+  csrfForRequest.set(req, result);
+  return result;
 }
 function csrfSetCookie(req: Request, token: string): string {
   return `fs_csrf=${token}; ${cookieSuffix(req)}; Max-Age=604800`;
@@ -1421,18 +1430,40 @@ ${HEADER_CSS}
     showToast(fail ? ('上传完成：' + ok + ' 个成功，' + fail + ' 个失败') : (ok === 1 ? '上传成功' : '已上传 ' + ok + ' 个文件'));
     if (ok) setTimeout(() => location.reload(), 800);
   }
+  async function readApiError(r, fallback) {
+    try {
+      const data = await r.json();
+      if (data && data.error) return data.error;
+    } catch {}
+    return fallback;
+  }
+  function onAuthFail(msg) {
+    showToast(msg);
+    if (needsSetup) openSetup();
+    else openLoginModal();
+  }
   async function uploadOne(file, item) {
     item.setProgress(0);
     try {
       // 直传桶：先向服务器要临时通行证，再把文件直接传进桶，绕开平台 60 秒限制
       const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
       const r = await api('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) });
-      if (!r.ok) throw new Error('url');
+      if (!r.ok) {
+        const msg = await readApiError(r, '无法开始上传');
+        if (r.status === 401 || r.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: r.status === 401 });
+        throw new Error('url');
+      }
       const { id, url } = await r.json();
       await putDirect(url, file, (p) => item.setProgress(p));
       const c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size, folder_id }) });
-      if (!c.ok) throw new Error('登记失败');
+      if (!c.ok) {
+        const msg = await readApiError(c, '登记失败');
+        if (c.status === 401 || c.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: c.status === 401 });
+        throw new Error(msg || '登记失败');
+      }
     } catch (e) {
+      if (e && e.auth) onAuthFail(e.message);
+      if (e && e.fatal) throw e;
       // 直传不行（比如桶不允许浏览器直传）就走服务器转发
       item.setProgress(0);
       await uploadViaServer(file, (p) => item.setProgress(p));
@@ -1466,6 +1497,7 @@ ${HEADER_CSS}
         else {
           let msg = '上传失败';
           try { msg = JSON.parse(xhr.responseText).error || '上传失败'; } catch {}
+          if (xhr.status === 401) onAuthFail(msg);
           reject(new Error(msg));
         }
       };
@@ -1959,7 +1991,8 @@ async function handleUpload(req: Request): Promise<Response> {
   } catch (e) {
     try { await s3.delete(id); } catch {}
     if (tooLarge) return Response.json({ error: "文件超过 1GB 上限" }, { status: 413 });
-    throw e;
+    console.error(e);
+    return Response.json({ error: "文件保存失败，请重试" }, { status: 500 });
   }
   // 存完确认一次真的在桶里，避免悄悄丢文件
   if (!(await s3.file(id).exists())) {
@@ -2384,6 +2417,15 @@ Bun.serve({
       return new Response("Not Found", { status: 404 });
     } catch (e) {
       console.error(e);
+      const path = url.pathname;
+      const isApi = req.method === "POST" && (
+        path === "/upload" || path === "/upload-url" || path === "/complete" ||
+        path === "/folders" ||
+        path.startsWith("/set-file-password/") || path.startsWith("/rename-folder/") ||
+        path.startsWith("/delete-folder/") || path.startsWith("/move-file/") ||
+        path.startsWith("/delete/")
+      );
+      if (isApi) return Response.json({ error: "服务器出错了，稍后再试" }, { status: 500 });
       return new Response("服务器出错了，稍后再试", { status: 500 });
     }
   },
