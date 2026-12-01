@@ -1234,7 +1234,7 @@ ${HEADER_CSS}
     </section>
   </div>
 
-  <footer>知道链接的人都能上传和下载，请不要公开网址。<br>免费档每月下载流量 10GB，超出后当月暂停、下月恢复。</footer>
+  <footer>知道链接的人都能浏览和下载，请不要公开网址。<br>免费档每月下载流量 10GB，超出后当月暂停、下月恢复。</footer>
 </div>
 <div id="login-modal" class="pv-overlay login-modal" style="display:${openLogin ? "flex" : "none"}" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
   <div class="modal-win">
