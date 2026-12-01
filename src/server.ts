@@ -812,18 +812,32 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
   }
   .wrap { padding-top: 16px; }
   .site-nav {
-    background: rgba(255, 255, 255, 0.92);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    position: relative;
+    z-index: 40;
+    overflow: visible;
+    background: transparent;
     border: 1px solid var(--line);
     border-radius: 16px;
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
     margin-bottom: 16px;
     padding: 0 8px;
   }
+  .site-nav::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
   html[data-theme="dark"] .site-nav {
-    background: rgba(10, 10, 10, 0.92);
     box-shadow: none;
+  }
+  html[data-theme="dark"] .site-nav::before {
+    background: rgba(10, 10, 10, 0.92);
   }
   .nav-inner {
     display: flex;
@@ -1025,7 +1039,7 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
     .folders-scroll { gap: 8px; }
   }
 
-  .nav-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .nav-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; position: relative; }
   .auth-btn {
     border: 1px solid var(--line-strong);
     background: var(--panel);
@@ -1044,6 +1058,66 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
   .auth-btn.primary { border-color: transparent; background: var(--primary-bg); color: var(--primary-fg); }
   .auth-btn.primary:hover { background: var(--primary-hover); }
   .authed-badge { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .settings-pop { position: static; flex-shrink: 0; }
+  .settings-pop > summary { list-style: none; }
+  .settings-pop > summary::-webkit-details-marker,
+  .settings-pop > summary::marker { display: none; content: none; }
+  .settings-panel {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 50;
+    box-sizing: border-box;
+    width: 340px;
+    max-width: calc(100vw - 32px);
+    max-height: min(70vh, 480px);
+    overflow: auto;
+    padding: 14px 14px 16px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--card-radius);
+    box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+    color: var(--text);
+    text-align: left;
+  }
+  html[data-theme="dark"] .settings-panel {
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  }
+  .settings-panel .settings-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0 0 8px;
+    color: var(--text);
+  }
+  .settings-panel .hint {
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+    margin: 0 0 12px;
+  }
+  .settings-form { display: flex; flex-direction: column; gap: 8px; }
+  .settings-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .settings-field input {
+    background: var(--input-bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 8px 10px;
+    outline: none;
+    font-weight: 400;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .settings-field input:focus { border-color: var(--accent); }
+  .settings-form .btn { align-self: flex-end; min-height: 36px; }
+  .settings-panel .err { color: var(--danger); font-size: 12px; margin-top: 8px; }
   body.is-guest .manage-only { display: none !important; }
   body.is-authed .guest-only { display: none !important; }
   .guest-upload {
@@ -1052,10 +1126,11 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
     background: var(--panel);
     padding: 14px 16px;
     margin-bottom: 16px;
-    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
-    font-size: 13px; color: var(--muted);
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--muted);
   }
-  .guest-upload p { margin: 0; flex: 1 1 200px; }
+  .guest-upload p { margin: 0; }
   .login-modal .hint { color: var(--muted); font-size: 13px; margin: 8px 0 14px; }
   .login-modal form { display: flex; flex-direction: column; gap: 10px; }
   .login-modal input[type="password"] {
@@ -1065,9 +1140,15 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
   .login-modal input:focus { border-color: var(--accent); }
   .login-modal .err { color: var(--danger); font-size: 12px; min-height: 18px; }
   @media (max-width: 640px) {
+    .nav-inner { flex-wrap: wrap; }
+    .nav-actions { margin-left: auto; }
     .guest-upload { margin-bottom: 10px; padding: 12px 14px; }
     .auth-btn { min-height: 40px; padding: 8px 12px; }
     .authed-badge { display: none; }
+    .settings-panel {
+      width: min(340px, calc(100vw - 28px));
+      right: 0;
+    }
   }
 `;
 
@@ -1127,6 +1208,23 @@ const THEME_SWITCH_SCRIPT = `<script>
   });
   apply(current(), false);
 })();
+(function () {
+  var pop = document.querySelector("details.settings-pop");
+  if (!pop) return;
+  document.addEventListener("click", function (e) {
+    if (!pop.open) return;
+    var actions = document.querySelector(".nav-actions");
+    if (actions && actions.contains(e.target)) return;
+    pop.open = false;
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && pop.open) {
+      pop.open = false;
+      var sum = pop.querySelector("summary");
+      if (sum) sum.focus();
+    }
+  });
+})();
 </script>`;
 
 const BRAND_MARK_HTML = `<span class="brand-mark" aria-hidden="true">
@@ -1155,17 +1253,41 @@ const SUBPAGE_CHROME_CSS = `
   }
 `;
 
+function settingsMenuHtml(req: Request, open: boolean, pwErr: boolean): string {
+  const csrf = getCsrfToken(req).token;
+  const setupMode = !adminPwHash;
+  const authed = isAuthed(req);
+  if (!authed && !setupMode) return "";
+  const summaryLabel = setupMode && !authed ? "设置密码" : "设置";
+  const summaryClass = setupMode && !authed ? "auth-btn primary" : "auth-btn";
+  return `<details class="settings-pop"${open ? " open" : ""}>
+    <summary class="${summaryClass}" id="setup-btn">${summaryLabel}</summary>
+    <div class="settings-panel" role="dialog" aria-labelledby="settings-title">
+      <div class="settings-title" id="settings-title">网站设置</div>
+      <p class="hint">设置管理员密码后，上传、删除、改文件夹和网站设置需要先登录。首页、文件列表和分享下载仍然公开。</p>
+      <form class="settings-form" method="post" action="/set-password">
+        <input type="hidden" name="csrf" value="${csrf}">
+        ${adminPwHash ? `<label class="settings-field">当前密码<input name="old" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码"></label>` : ""}
+        <label class="settings-field">${adminPwHash ? "新密码" : "登录密码"}<input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "留空 = 取消登录密码" : "设置后，上传和管理需要登录"}" aria-label="${adminPwHash ? "新密码" : "登录密码"}"></label>
+        <button class="btn primary" type="submit">${adminPwHash ? "修改" : "设置"}</button>
+      </form>
+      ${pwErr ? `<div class="err">当前密码不对，未修改</div>` : ""}
+    </div>
+  </details>`;
+}
+
 function siteNavHtml(req: Request, kind: "home" | "sub" = "sub"): string {
   const csrf = getCsrfToken(req).token;
   const authed = isAuthed(req);
   const setupMode = !adminPwHash;
+  const navUrl = new URL(req.url);
+  const pwErr = navUrl.searchParams.has("pwerr");
+  const openSettings = pwErr || navUrl.searchParams.has("setup");
   let authAction: string;
   if (authed) {
-    authAction = `<span class="authed-badge">已登录</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="auth-btn" type="submit">退出</button></form>`;
+    authAction = `<span class="authed-badge">已登录</span>${settingsMenuHtml(req, openSettings, pwErr)}<form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="auth-btn" type="submit">退出</button></form>`;
   } else if (setupMode) {
-    authAction = kind === "home"
-      ? `<button type="button" class="auth-btn primary" id="setup-btn">设置密码</button>`
-      : `<a class="auth-btn primary" href="/">设置密码</a>`;
+    authAction = settingsMenuHtml(req, openSettings, pwErr);
   } else {
     authAction = kind === "home"
       ? `<button type="button" class="auth-btn primary" id="login-btn">登录</button>`
@@ -1221,8 +1343,6 @@ async function renderHome(req: Request): Promise<Response> {
   const setupMode = !adminPwHash;
   const loginErr = url.searchParams.has("loginerr");
   const openLogin = url.searchParams.has("login") || loginErr;
-  const openSetup = url.searchParams.has("setup") || setupMode && url.searchParams.has("pwerr");
-  const pwErr = url.searchParams.has("pwerr");
   const files = await listFiles();
   const folders = await listFolders();
   const folderNames = new Map(folders.map((f) => [f.id, f.name]));
@@ -1321,10 +1441,7 @@ ${HEADER_CSS}
   </div>
 
   <div class="guest-upload guest-only">
-    <p>${setupMode ? "要上传或管理文件，请先设置管理员密码。设置后，首页和下载仍然公开。" : "登录后可以上传、删除和管理文件夹。浏览和下载无需登录。"}</p>
-    ${setupMode
-      ? `<button type="button" class="btn primary" id="guest-setup-btn">设置管理员密码</button>`
-      : `<button type="button" class="btn primary" id="guest-login-btn">登录</button>`}
+    <p>${setupMode ? "要上传或管理文件，请先在右上角设置管理员密码。设置后，首页和下载仍然公开。" : "登录后可以上传、删除和管理文件夹。浏览和下载无需登录。"}</p>
   </div>
   <div class="upload-block manage-only">
     <div id="drop" role="button" tabindex="0" aria-label="上传一个或多个文件，拖到这里或按回车选择">
@@ -1347,21 +1464,6 @@ ${HEADER_CSS}
   </div>
 
   <div id="uploads" class="uploads" hidden></div>
-
-  <details class="settings${authed || setupMode ? "" : " manage-only"}"${pwErr || openSetup ? " open" : ""}>
-    <summary>网站设置</summary>
-    <p class="hint">设置管理员密码后，上传、删除、改文件夹和网站设置需要先登录。首页、文件列表和分享下载仍然公开。</p>
-    <div class="pwrow">
-      <span>登录密码</span>
-      <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
-        <input type="hidden" name="csrf" value="${csrf}">
-        ${adminPwHash ? `<input name="old" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码">` : ""}
-        <input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后，上传和管理需要登录"}" aria-label="新密码">
-        <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
-      </form>
-    </div>
-    ${pwErr ? `<div class="pwrow err">当前密码不对，未修改</div>` : ""}
-  </details>
 
   <div class="workspace">
     <aside class="folders" aria-label="文件夹">
@@ -1533,11 +1635,10 @@ ${HEADER_CSS}
     if (loginModal) loginModal.style.display = 'none';
   }
   function openSetup() {
-    const box = document.querySelector('details.settings');
+    const box = document.querySelector('details.settings-pop');
     if (box) {
       box.open = true;
-      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      const inp = box.querySelector('input[name="new"]');
+      const inp = box.querySelector('input[name="new"]') || box.querySelector('input[name="old"]');
       if (inp) inp.focus();
     }
     showToast('请先设置管理员密码');
@@ -1549,9 +1650,6 @@ ${HEADER_CSS}
     return false;
   }
   document.getElementById('login-btn')?.addEventListener('click', openLoginModal);
-  document.getElementById('guest-login-btn')?.addEventListener('click', openLoginModal);
-  document.getElementById('setup-btn')?.addEventListener('click', openSetup);
-  document.getElementById('guest-setup-btn')?.addEventListener('click', openSetup);
   if (loginModal) {
     loginModal.addEventListener('click', function (e) { if (e.target === loginModal) closeLoginModal(); });
   }
