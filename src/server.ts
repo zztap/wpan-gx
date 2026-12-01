@@ -148,7 +148,10 @@ async function csrfOk(req: Request): Promise<boolean> {
 }
 function htmlPage(req: Request, html: string, status = 200): Response {
   const { token, isNew } = getCsrfToken(req);
-  const headers = new Headers({ "content-type": "text/html; charset=utf-8" });
+  const headers = new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store, no-cache, must-revalidate",
+  });
   if (isNew) headers.append("set-cookie", csrfSetCookie(req, token));
   return new Response(html, { status, headers });
 }
@@ -1451,10 +1454,11 @@ ${HEADER_CSS}
   }
   function timeoutMessage(status, text) {
     if (status === 504 || /gateway time-out|openresty/i.test(String(text || ""))) {
-      return "文件较大，上传超时。请保持登录后重试，不要关掉页面。";
+      return "文件较大，上传超时。请强制刷新页面、登录后重试，并保持标签页开着。";
     }
     return "";
   }
+  const PART_SIZE = 8 * 1024 * 1024;
   async function uploadOne(file, item) {
     item.setProgress(0);
     const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
@@ -1484,9 +1488,9 @@ ${HEADER_CSS}
     } catch (e) {
       if (e && e.auth) onAuthFail(e.message);
       if (e && e.fatal) throw e;
-      // 直传不行（比如桶不允许浏览器直传）就走服务器转发；服务端会先返回数据，避免 60 秒超时
+      // 直传到存储桶失败时，改为分片经服务器上传，每片几 MB，避开 60 秒超时
       item.setProgress(0);
-      await uploadViaServer(file, (p) => item.setProgress(p));
+      await uploadViaParts(file, (p) => item.setProgress(p));
     }
   }
   function putDirect(url, file, onProgress) {
@@ -1523,6 +1527,65 @@ ${HEADER_CSS}
       xhr.onerror = () => reject(new Error(timeoutMessage(xhr.status, xhr.responseText) || '上传失败，请检查网络后重试'));
       xhr.send(file);
     });
+  }
+  async function uploadViaParts(file, onProgress) {
+    const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
+    const total = Math.max(1, Math.ceil(file.size / PART_SIZE));
+    const init = await api('/upload-init', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: file.name, type: file.type, size: file.size, folder_id }),
+    });
+    if (!init.ok) {
+      const msg = await readApiError(init, '无法开始上传');
+      if (init.status === 401) onAuthFail(msg);
+      throw new Error(msg);
+    }
+    const started = await init.json();
+    const id = started.id;
+    try {
+      for (let i = 0; i < total; i++) {
+        const start = i * PART_SIZE;
+        const blob = file.slice(start, Math.min(file.size, start + PART_SIZE));
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/upload-part');
+          xhr.setRequestHeader('x-csrf-token', csrfToken);
+          xhr.setRequestHeader('x-upload-id', id);
+          xhr.setRequestHeader('x-part-number', String(i + 1));
+          xhr.setRequestHeader('x-parts-total', String(total));
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable && onProgress) {
+              onProgress(Math.min(99, Math.round((start + e.loaded) / file.size * 100)));
+            }
+          };
+          xhr.onload = () => {
+            const data = lastJson(xhr.responseText || '');
+            if (xhr.status === 200 && data && data.ok) { resolve(); return; }
+            let msg = (data && data.error) || timeoutMessage(xhr.status, xhr.responseText) || '分片上传失败';
+            if (xhr.status === 401) onAuthFail(msg);
+            reject(new Error(msg));
+          };
+          xhr.onerror = () => reject(new Error(timeoutMessage(xhr.status, xhr.responseText) || '分片上传失败，请检查网络后重试'));
+          xhr.send(blob);
+        });
+      }
+      if (onProgress) onProgress(99);
+      const fin = await api('/upload-finish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size, folder_id, parts: total }),
+      });
+      if (!fin.ok) {
+        const msg = await readApiError(fin, '文件合并失败');
+        if (fin.status === 401) onAuthFail(msg);
+        throw new Error(msg);
+      }
+      if (onProgress) onProgress(100);
+    } catch (err) {
+      try { await api('/upload-abort', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, parts: total }) }); } catch {}
+      throw err;
+    }
   }
   function fallbackCopy(text) {
     const ta = document.createElement('textarea');
@@ -1988,12 +2051,14 @@ async function handleUpload(req: Request): Promise<Response> {
   const writer = writable.getWriter();
   const enc = new TextEncoder();
   const writeText = (s: string) => writer.write(enc.encode(s));
+  // 先写出足够大的一块，避免代理把单个换行缓冲住，仍然触发 60 秒超时
+  const firstFlush = writeText("\n".repeat(4096));
   void (async () => {
     let tooLarge = false;
     let id = "";
     const beat = setInterval(() => { writeText("\n").catch(() => {}); }, 3000);
     try {
-      await writeText("\n");
+      await firstFlush;
       const folderId = await resolveUploadFolder(req.headers.get("x-folder-id"), name);
       id = newId();
       let size = 0;
@@ -2068,6 +2133,99 @@ async function handleComplete(req: Request): Promise<Response> {
   const folderId = await resolveUploadFolder(body.folder_id, name);
   await sql`INSERT INTO file_meta (id, name, mime, size, folder_id) VALUES (${id}, ${name}, ${body.type || "application/octet-stream"}, ${size}, ${folderId})`;
   return Response.json({ id, url: `/f/${id}` });
+}
+
+const PART_MAX = 16 * 1024 * 1024;
+const PART_LIMIT = 128;
+function partKey(id: string, n: number): string {
+  return `${id}.part.${n}`;
+}
+async function deleteParts(id: string, parts: number) {
+  const max = Math.min(Math.max(parts, 0), PART_LIMIT);
+  for (let i = 1; i <= max; i++) {
+    try { await s3.delete(partKey(id, i)); } catch {}
+  }
+}
+
+async function handleUploadInit(req: Request): Promise<Response> {
+  const body = (await req.json()) as { name?: string; type?: string; size?: number };
+  const name = (body.name ?? "").trim();
+  const size = Number(body.size ?? 0);
+  if (!name || !(size > 0)) return Response.json({ error: "缺少文件信息" }, { status: 400 });
+  if (size > MAX_FILE_SIZE) return Response.json({ error: "文件超过 1GB 上限" }, { status: 413 });
+  return Response.json({ id: newId() });
+}
+
+async function handleUploadPart(req: Request): Promise<Response> {
+  const id = (req.headers.get("x-upload-id") ?? "").trim();
+  const n = Number(req.headers.get("x-part-number") ?? 0);
+  if (!isFolderId(id) || !Number.isInteger(n) || n < 1 || n > PART_LIMIT) {
+    return Response.json({ error: "分片信息不对" }, { status: 400 });
+  }
+  if (!req.body) return Response.json({ error: "没有收到文件" }, { status: 400 });
+  const declared = Number(req.headers.get("content-length") || 0);
+  if (declared > PART_MAX) return Response.json({ error: "分片太大了" }, { status: 413 });
+  const buf = new Uint8Array(await req.arrayBuffer());
+  if (buf.byteLength === 0) return Response.json({ error: "没有收到文件" }, { status: 400 });
+  if (buf.byteLength > PART_MAX) return Response.json({ error: "分片太大了" }, { status: 413 });
+  await s3.file(partKey(id, n)).write(buf);
+  return Response.json({ ok: true, part: n, size: buf.byteLength });
+}
+
+async function handleUploadFinish(req: Request): Promise<Response> {
+  const body = (await req.json()) as { id?: string; name?: string; type?: string; size?: number; folder_id?: string | null; parts?: number };
+  const id = (body.id ?? "").trim();
+  const name = (body.name ?? "").trim();
+  const parts = Number(body.parts ?? 0);
+  if (!isFolderId(id) || !name || !Number.isInteger(parts) || parts < 1 || parts > PART_LIMIT) {
+    return Response.json({ error: "缺少文件信息" }, { status: 400 });
+  }
+  try {
+    let size = 0;
+    const writer = s3.file(id).writer();
+    for (let i = 1; i <= parts; i++) {
+      const part = s3.file(partKey(id, i));
+      if (!(await part.exists())) {
+        await deleteParts(id, parts);
+        try { await s3.delete(id); } catch {}
+        return Response.json({ error: `缺少第 ${i} 个分片，请重新上传` }, { status: 400 });
+      }
+      const buf = new Uint8Array(await part.arrayBuffer());
+      size += buf.byteLength;
+      if (size > MAX_FILE_SIZE) {
+        await deleteParts(id, parts);
+        try { await s3.delete(id); } catch {}
+        return Response.json({ error: "文件超过 1GB 上限" }, { status: 413 });
+      }
+      writer.write(buf);
+    }
+    await writer.end();
+    if (!(await s3.file(id).exists())) {
+      await deleteParts(id, parts);
+      return Response.json({ error: "文件保存失败，请重试" }, { status: 500 });
+    }
+    const folderId = await resolveUploadFolder(body.folder_id, name);
+    await sql`
+      INSERT INTO file_meta (id, name, mime, size, folder_id)
+      VALUES (${id}, ${name}, ${body.type || "application/octet-stream"}, ${size}, ${folderId})
+    `;
+    await deleteParts(id, parts);
+    return Response.json({ id, url: "/f/" + id });
+  } catch (e) {
+    console.error(e);
+    await deleteParts(id, parts);
+    try { await s3.delete(id); } catch {}
+    return Response.json({ error: "文件保存失败，请重试" }, { status: 500 });
+  }
+}
+
+async function handleUploadAbort(req: Request): Promise<Response> {
+  const body = (await req.json().catch(() => ({}))) as { id?: string; parts?: number };
+  const id = (body.id ?? "").trim();
+  if (!isFolderId(id)) return Response.json({ error: "缺少文件信息" }, { status: 400 });
+  await deleteParts(id, Number(body.parts ?? PART_LIMIT));
+  try { await s3.delete(id); } catch {}
+  return Response.json({ ok: true });
 }
 
 // 网站登录页：设了登录密码后，没登录的人打开首页先看到这个
@@ -2437,6 +2595,10 @@ Bun.serve({
       if (req.method === "POST" && url.pathname === "/upload") return isAuthed(req) ? await handleUpload(req) : denyManage();
       if (req.method === "POST" && url.pathname === "/upload-url") return isAuthed(req) ? await handleUploadUrl(req) : denyManage();
       if (req.method === "POST" && url.pathname === "/complete") return isAuthed(req) ? await handleComplete(req) : denyManage();
+      if (req.method === "POST" && url.pathname === "/upload-init") return isAuthed(req) ? await handleUploadInit(req) : denyManage();
+      if (req.method === "POST" && url.pathname === "/upload-part") return isAuthed(req) ? await handleUploadPart(req) : denyManage();
+      if (req.method === "POST" && url.pathname === "/upload-finish") return isAuthed(req) ? await handleUploadFinish(req) : denyManage();
+      if (req.method === "POST" && url.pathname === "/upload-abort") return isAuthed(req) ? await handleUploadAbort(req) : denyManage();
       if (req.method === "POST" && url.pathname.startsWith("/set-file-password/")) return await handleSetFilePassword(url.pathname.slice(19), req);
       if (req.method === "POST" && url.pathname.startsWith("/unlock/")) return await handleUnlock(url.pathname.slice(8), req);
       if (req.method === "GET" && url.pathname.startsWith("/f/")) return await handleDownload(url.pathname.slice(3), req, false);
@@ -2459,6 +2621,8 @@ Bun.serve({
       const path = url.pathname;
       const isApi = req.method === "POST" && (
         path === "/upload" || path === "/upload-url" || path === "/complete" ||
+        path === "/upload-init" || path === "/upload-part" || path === "/upload-finish" ||
+        path === "/upload-abort" ||
         path === "/folders" ||
         path.startsWith("/set-file-password/") || path.startsWith("/rename-folder/") ||
         path.startsWith("/delete-folder/") || path.startsWith("/move-file/") ||
