@@ -486,13 +486,18 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .uploads { border: 1px solid var(--line); border-radius: var(--card-radius); padding: 6px 12px; margin-bottom: 16px; background: var(--panel); }
   .upload-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
   .upload-item:last-child { border-bottom: 0; }
-  .upload-item .row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 6px; }
-  .upload-item .name { word-break: break-all; color: var(--muted); }
+  .upload-item .row { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; font-size: 13px; margin-bottom: 6px; flex-wrap: wrap; }
+  .upload-item .name { word-break: break-all; color: var(--muted); flex: 1 1 140px; min-width: 0; }
   .upload-item .st { flex-shrink: 0; color: var(--muted); }
   .upload-item .st.ok { color: var(--accent); }
   .upload-item .st.err { color: var(--danger); }
+  .upload-item .acts { display: flex; gap: 6px; flex-shrink: 0; margin-left: auto; }
+  .upload-item .acts .btn { width: auto; min-height: 32px; padding: 4px 10px; font-size: 12px; white-space: nowrap; }
   .upload-item .bar { height: 6px; background: var(--bar-track); border-radius: 99px; overflow: hidden; }
   .upload-item .fill { height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .2s ease; }
+  @media (max-width: 640px) {
+    .upload-item .acts .btn { min-height: 36px; }
+  }
   .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
   .toolbar input[type="search"], .toolbar select {
     background: var(--input-bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text);
@@ -1448,47 +1453,171 @@ ${HEADER_CSS}
   drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (!requireManage()) return; if (e.dataTransfer.files.length) uploadAll(e.dataTransfer.files); });
   input.addEventListener('change', () => { if (input.files.length) uploadAll(input.files); });
   }
+  const PART_SIZE = 8 * 1024 * 1024;
+  const RESUME_KEY = 'wpan-upload-resume';
+  function loadResumeList() {
+    try {
+      const raw = localStorage.getItem(RESUME_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      return Array.isArray(list) ? list : [];
+    } catch (err) { return []; }
+  }
+  function saveResumeList(list) {
+    try { localStorage.setItem(RESUME_KEY, JSON.stringify(list)); } catch (err) {}
+  }
+  function jobMatch(a, b) {
+    return a && b && a.name === b.name && Number(a.size) === Number(b.size);
+  }
+  function upsertResume(job) {
+    const list = loadResumeList().filter(function (j) { return !jobMatch(j, job); });
+    list.push(job);
+    saveResumeList(list);
+  }
+  function removeResume(job) {
+    saveResumeList(loadResumeList().filter(function (j) { return !jobMatch(j, job); }));
+  }
+  function findResume(file) {
+    return loadResumeList().find(function (j) { return j.name === file.name && Number(j.size) === Number(file.size); }) || null;
+  }
+  function fileMeta(file, extra) {
+    const job = {
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified || 0,
+      type: file.type || 'application/octet-stream',
+      folder_id: (document.getElementById('upload-folder') && document.getElementById('upload-folder').value) || 'auto',
+      id: '',
+      parts: Math.max(1, Math.ceil(file.size / PART_SIZE)),
+      done: [],
+      status: 'paused'
+    };
+    if (extra) Object.assign(job, extra);
+    return job;
+  }
+  function abortXhr(xhr) {
+    if (xhr) { try { xhr.abort(); } catch (err) {} }
+  }
+  async function abortServer(id, parts) {
+    if (!id) return;
+    try {
+      await api('/upload-abort', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: id, parts: parts || 0 }) });
+    } catch (err) {}
+  }
   function addUploadItem(name) {
     const el = document.createElement('div');
     el.className = 'upload-item';
-    el.innerHTML = '<div class="row"><span class="name"></span><span class="st">准备中</span></div><div class="bar"><div class="fill"></div></div>';
+    el.innerHTML = '<div class="row"><span class="name"></span><span class="st">准备中</span><span class="acts"></span></div><div class="bar"><div class="fill"></div></div>';
     el.querySelector('.name').textContent = name;
     const fill = el.querySelector('.fill');
     const st = el.querySelector('.st');
+    const acts = el.querySelector('.acts');
     uploads.appendChild(el);
-    return {
-      setProgress(p) { fill.style.width = p + '%'; st.textContent = p + '%'; },
-      setDone(text, ok) { if (ok) fill.style.width = '100%'; st.textContent = text; st.className = 'st ' + (ok ? 'ok' : 'err'); }
+    uploads.hidden = false;
+    function makeBtn(label, cls, fn) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn' + (cls ? ' ' + cls : '');
+      b.textContent = label;
+      b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); fn(); });
+      return b;
+    }
+    function setActs(kind) {
+      acts.textContent = '';
+      if (kind === 'run') {
+        acts.appendChild(makeBtn('暂停', '', function () { if (item.onPause) item.onPause(); }));
+        acts.appendChild(makeBtn('取消', 'danger', function () { if (item.onCancel) item.onCancel(); }));
+      } else if (kind === 'paused') {
+        acts.appendChild(makeBtn('续传', 'primary', function () { if (item.onResume) item.onResume(); }));
+        acts.appendChild(makeBtn('取消', 'danger', function () { if (item.onCancel) item.onCancel(); }));
+      } else if (kind === 'pick') {
+        acts.appendChild(makeBtn('选择文件续传', 'primary', function () { if (item.onPick) item.onPick(); }));
+        acts.appendChild(makeBtn('取消', 'danger', function () { if (item.onCancel) item.onCancel(); }));
+      }
+    }
+    const item = {
+      el: el,
+      onPause: null,
+      onCancel: null,
+      onResume: null,
+      onPick: null,
+      setProgress: function (p) { fill.style.width = p + '%'; st.textContent = p + '%'; st.className = 'st'; },
+      setStatus: function (text, cls) { st.textContent = text; st.className = 'st' + (cls ? ' ' + cls : ''); },
+      setDone: function (text, ok) {
+        if (ok) fill.style.width = '100%';
+        st.textContent = text;
+        st.className = 'st ' + (ok ? 'ok' : 'err');
+        setActs('');
+      },
+      setMode: setActs
     };
+    return item;
   }
   async function uploadAll(fileList) {
     if (!requireManage()) return;
     const files = Array.from(fileList);
     if (!files.length) return;
     uploads.hidden = false;
-    uploads.innerHTML = '';
-    let ok = 0, fail = 0;
+    let ok = 0, fail = 0, paused = 0, cancelled = 0;
     for (const file of files) {
       const item = addUploadItem(file.name);
       try {
-        if (file.size > 1024 * 1024 * 1024) throw new Error('超过 1GB 上限');
-        await uploadOne(file, item);
+        if (file.size > 1024 * 1024 * 1024) throw Object.assign(new Error('超过 1GB 上限'), { fatal: true });
+        await uploadOne(file, item, findResume(file));
         item.setDone('完成', true);
         ok++;
       } catch (err) {
-        item.setDone(err.message || '失败', false);
-        fail++;
+        if (err && err.paused) {
+          item.setStatus('已暂停');
+          item.setMode('paused');
+          wirePausedItem(item, file, findResume(file));
+          paused++;
+        } else if (err && err.cancelled) {
+          item.setDone('已取消', false);
+          cancelled++;
+        } else {
+          item.setDone((err && err.message) || '失败', false);
+          fail++;
+        }
       }
     }
     input.value = '';
-    showToast(fail ? ('上传完成：' + ok + ' 个成功，' + fail + ' 个失败') : (ok === 1 ? '上传成功' : '已上传 ' + ok + ' 个文件'));
-    if (ok) setTimeout(() => location.reload(), 800);
+    if (ok && !paused && !fail) showToast(ok === 1 ? '上传成功' : '已上传 ' + ok + ' 个文件');
+    else if (paused && !ok && !fail) showToast('上传已暂停，可点续传继续');
+    else if (cancelled && !ok && !paused && !fail) showToast('已取消上传');
+    else showToast('上传完成：' + ok + ' 个成功' + (paused ? '，' + paused + ' 个暂停' : '') + (fail ? '，' + fail + ' 个失败' : '') + (cancelled ? '，' + cancelled + ' 个取消' : ''));
+    if (ok && !paused) setTimeout(function () { location.reload(); }, 800);
+  }
+  function wirePausedItem(item, file, job) {
+    item.onResume = function () {
+      item.setMode('run');
+      uploadOne(file, item, findResume(file) || job).then(function () {
+        item.setDone('完成', true);
+        showToast('上传成功');
+        setTimeout(function () { location.reload(); }, 800);
+      }).catch(function (err) {
+        if (err && err.paused) {
+          item.setStatus('已暂停');
+          item.setMode('paused');
+          wirePausedItem(item, file, findResume(file));
+        } else if (err && err.cancelled) {
+          item.setDone('已取消', false);
+        } else {
+          item.setDone((err && err.message) || '失败', false);
+        }
+      });
+    };
+    item.onCancel = function () {
+      const cur = findResume(file) || job || {};
+      abortServer(cur.id, cur.parts);
+      removeResume(cur);
+      item.setDone('已取消', false);
+    };
   }
   async function readApiError(r, fallback) {
     try {
       const data = await r.json();
       if (data && data.error) return data.error;
-    } catch {}
+    } catch (err) {}
     return fallback;
   }
   function onAuthFail(msg) {
@@ -1499,7 +1628,7 @@ ${HEADER_CSS}
   function lastJson(text) {
     const lines = String(text || "").trim().split(/\\n+/).filter(Boolean);
     for (let i = lines.length - 1; i >= 0; i--) {
-      try { return JSON.parse(lines[i]); } catch {}
+      try { return JSON.parse(lines[i]); } catch (err) {}
     }
     return null;
   }
@@ -1509,123 +1638,100 @@ ${HEADER_CSS}
     }
     return "";
   }
-  const PART_SIZE = 8 * 1024 * 1024;
-  async function uploadOne(file, item) {
-    item.setProgress(0);
-    const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
-    const completeBody = (id) => JSON.stringify({ id, name: file.name, type: file.type, size: file.size, folder_id });
-    try {
-      // 直传桶：先向服务器要临时通行证，再把文件直接传进桶，绕开平台 60 秒限制
-      const r = await api('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) });
-      if (!r.ok) {
-        const msg = await readApiError(r, '无法开始上传');
-        if (r.status === 401 || r.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: r.status === 401 });
-        throw new Error('url');
-      }
-      const { id, url } = await r.json();
-      await putDirect(url, file, (p) => item.setProgress(p));
-      let c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: completeBody(id) });
-      if (!c.ok) {
-        const first = await readApiError(c, '登记失败');
-        if (c.status === 401 || c.status === 403) throw Object.assign(new Error(first), { fatal: true, auth: c.status === 401 });
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: completeBody(id) });
-        if (!c.ok) {
-          const msg = await readApiError(c, first || '登记失败');
-          if (c.status === 401 || c.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: c.status === 401 });
-          throw Object.assign(new Error(msg || '登记失败'), { fatal: true, uploaded: true });
-        }
-      }
-    } catch (e) {
-      if (e && e.auth) onAuthFail(e.message);
-      if (e && e.fatal) throw e;
-      // 直传到存储桶失败时，改为分片经服务器上传，每片几 MB，避开 60 秒超时
-      item.setProgress(0);
-      await uploadViaParts(file, (p) => item.setProgress(p));
-    }
-  }
-  function putDirect(url, file, onProgress) {
-    return new Promise((resolve, reject) => {
+  function putDirect(url, file, contentType, onProgress, ctrl) {
+    return new Promise(function (resolve, reject) {
       const xhr = new XMLHttpRequest();
+      ctrl.xhr = xhr;
       xhr.open('PUT', url);
-      xhr.upload.onprogress = (e) => {
+      if (contentType) xhr.setRequestHeader('Content-Type', contentType);
+      xhr.upload.onprogress = function (e) {
         if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100));
       };
-      xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) resolve(); else reject(new Error('put')); };
-      xhr.onerror = () => reject(new Error('put'));
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300) resolve();
+        else reject(new Error('put:' + xhr.status));
+      };
+      xhr.onerror = function () { reject(new Error('put')); };
+      xhr.onabort = function () {
+        if (ctrl.cancelled) reject(Object.assign(new Error('已取消'), { cancelled: true, fatal: true }));
+        else if (ctrl.paused) reject(Object.assign(new Error('已暂停'), { paused: true, fatal: true }));
+        else reject(new Error('put'));
+      };
       xhr.send(file);
     });
   }
-  function uploadViaServer(file, onProgress) {
-    return new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/upload');
-      xhr.setRequestHeader('x-file-name', encodeURIComponent(file.name));
-      xhr.setRequestHeader('x-file-type', file.type || 'application/octet-stream');
-      xhr.setRequestHeader('x-folder-id', (document.getElementById('upload-folder')?.value) || 'auto');
-      xhr.setRequestHeader('x-csrf-token', csrfToken);
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100));
-      };
-      xhr.onload = () => {
-        const text = xhr.responseText || '';
-        const data = lastJson(text);
-        if (data && data.id) { resolve(); return; }
-        let msg = (data && data.error) || timeoutMessage(xhr.status, text) || '上传失败';
-        if (xhr.status === 401) onAuthFail(msg);
-        reject(new Error(msg));
-      };
-      xhr.onerror = () => reject(new Error(timeoutMessage(xhr.status, xhr.responseText) || '上传失败，请检查网络后重试'));
-      xhr.send(file);
-    });
-  }
-  async function uploadViaParts(file, onProgress) {
-    const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
+  async function uploadViaParts(file, item, onProgress, ctrl, resume) {
+    const folder_id = (resume && resume.folder_id) || (document.getElementById('upload-folder') && document.getElementById('upload-folder').value) || 'auto';
     const total = Math.max(1, Math.ceil(file.size / PART_SIZE));
-    const init = await api('/upload-init', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: file.name, type: file.type, size: file.size, folder_id }),
-    });
-    if (!init.ok) {
-      const msg = await readApiError(init, '无法开始上传');
-      if (init.status === 401) onAuthFail(msg);
-      throw new Error(msg);
+    let id = resume && resume.id;
+    let doneParts = (resume && Array.isArray(resume.done)) ? resume.done.slice() : [];
+    if (!id) {
+      const init = await api('/upload-init', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: file.name, type: file.type || 'application/octet-stream', size: file.size, folder_id: folder_id }),
+      });
+      if (!init.ok) {
+        const msg = await readApiError(init, '无法开始上传');
+        if (init.status === 401) onAuthFail(msg);
+        throw new Error(msg);
+      }
+      const started = await init.json();
+      id = started.id;
     }
-    const started = await init.json();
-    const id = started.id;
+    function persist(status) {
+      upsertResume(fileMeta(file, { folder_id: folder_id, id: id, parts: total, done: doneParts, status: status || 'paused' }));
+    }
+    persist('uploading');
     try {
       for (let i = 0; i < total; i++) {
+        if (ctrl.cancelled) throw Object.assign(new Error('已取消'), { cancelled: true, fatal: true });
+        if (ctrl.paused) throw Object.assign(new Error('已暂停'), { paused: true, fatal: true });
+        const partNo = i + 1;
+        if (doneParts.indexOf(partNo) !== -1) {
+          if (onProgress) onProgress(Math.min(99, Math.round(partNo / total * 100)));
+          continue;
+        }
         const start = i * PART_SIZE;
         const blob = file.slice(start, Math.min(file.size, start + PART_SIZE));
-        await new Promise((resolve, reject) => {
+        await new Promise(function (resolve, reject) {
           const xhr = new XMLHttpRequest();
+          ctrl.xhr = xhr;
           xhr.open('POST', '/upload-part');
           xhr.setRequestHeader('x-csrf-token', csrfToken);
           xhr.setRequestHeader('x-upload-id', id);
-          xhr.setRequestHeader('x-part-number', String(i + 1));
+          xhr.setRequestHeader('x-part-number', String(partNo));
           xhr.setRequestHeader('x-parts-total', String(total));
-          xhr.upload.onprogress = (e) => {
+          xhr.upload.onprogress = function (e) {
             if (e.lengthComputable && onProgress) {
               onProgress(Math.min(99, Math.round((start + e.loaded) / file.size * 100)));
             }
           };
-          xhr.onload = () => {
+          xhr.onload = function () {
             const data = lastJson(xhr.responseText || '');
             if (xhr.status === 200 && data && data.ok) { resolve(); return; }
             let msg = (data && data.error) || timeoutMessage(xhr.status, xhr.responseText) || '分片上传失败';
             if (xhr.status === 401) onAuthFail(msg);
             reject(new Error(msg));
           };
-          xhr.onerror = () => reject(new Error(timeoutMessage(xhr.status, xhr.responseText) || '分片上传失败，请检查网络后重试'));
+          xhr.onerror = function () { reject(new Error(timeoutMessage(xhr.status, xhr.responseText) || '分片上传失败，请检查网络后重试')); };
+          xhr.onabort = function () {
+            if (ctrl.cancelled) reject(Object.assign(new Error('已取消'), { cancelled: true, fatal: true }));
+            else if (ctrl.paused) reject(Object.assign(new Error('已暂停'), { paused: true, fatal: true }));
+            else reject(new Error('分片上传失败'));
+          };
           xhr.send(blob);
         });
+        doneParts.push(partNo);
+        persist('uploading');
       }
+      if (ctrl.cancelled) throw Object.assign(new Error('已取消'), { cancelled: true, fatal: true });
+      if (ctrl.paused) throw Object.assign(new Error('已暂停'), { paused: true, fatal: true });
       if (onProgress) onProgress(99);
       const fin = await api('/upload-finish', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size, folder_id, parts: total }),
+        body: JSON.stringify({ id: id, name: file.name, type: file.type || 'application/octet-stream', size: file.size, folder_id: folder_id, parts: total }),
       });
       if (!fin.ok) {
         const msg = await readApiError(fin, '文件合并失败');
@@ -1633,11 +1739,140 @@ ${HEADER_CSS}
         throw new Error(msg);
       }
       if (onProgress) onProgress(100);
+      removeResume(fileMeta(file));
     } catch (err) {
-      try { await api('/upload-abort', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, parts: total }) }); } catch {}
+      if (err && err.cancelled) {
+        await abortServer(id, total);
+        removeResume(fileMeta(file));
+        throw err;
+      }
+      if (err && err.paused) {
+        persist('paused');
+        throw err;
+      }
+      persist('paused');
       throw err;
     }
   }
+  async function uploadOne(file, item, resumeFrom) {
+    const ctrl = { xhr: null, paused: false, cancelled: false, uploadId: '' };
+    item.onPause = function () { ctrl.paused = true; abortXhr(ctrl.xhr); };
+    item.onCancel = function () {
+      ctrl.cancelled = true;
+      ctrl.paused = false;
+      abortXhr(ctrl.xhr);
+      if (ctrl.uploadId) abortServer(ctrl.uploadId, (resumeFrom && resumeFrom.parts) || 0);
+    };
+    item.setMode('run');
+    const mime = file.type || 'application/octet-stream';
+    const folder_id = (resumeFrom && resumeFrom.folder_id) || (document.getElementById('upload-folder') && document.getElementById('upload-folder').value) || 'auto';
+    const completeBody = function (id) {
+      return JSON.stringify({ id: id, name: file.name, type: mime, size: file.size, folder_id: folder_id });
+    };
+    const hasParts = resumeFrom && Array.isArray(resumeFrom.done) && resumeFrom.done.length > 0 && resumeFrom.id;
+    if (hasParts) {
+      await uploadViaParts(file, item, function (p) { item.setProgress(p); }, ctrl, resumeFrom);
+      return;
+    }
+    try {
+      const r = await api('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: mime, size: file.size }) });
+      if (!r.ok) {
+        const msg = await readApiError(r, '无法开始上传');
+        if (r.status === 401 || r.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: r.status === 401 });
+        throw new Error('url');
+      }
+      const data = await r.json();
+      const id = data.id;
+      const url = data.url;
+      const signedType = data.type || mime;
+      ctrl.uploadId = id;
+      item.onCancel = function () {
+        ctrl.cancelled = true;
+        ctrl.paused = false;
+        abortXhr(ctrl.xhr);
+        abortServer(id, 0);
+        removeResume(fileMeta(file));
+      };
+      await putDirect(url, file, signedType, function (p) { item.setProgress(p); }, ctrl);
+      let c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: completeBody(id) });
+      if (!c.ok) {
+        const first = await readApiError(c, '登记失败');
+        if (c.status === 401 || c.status === 403) throw Object.assign(new Error(first), { fatal: true, auth: c.status === 401 });
+        await new Promise(function (resolve) { setTimeout(resolve, 800); });
+        c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: completeBody(id) });
+        if (!c.ok) {
+          const msg = await readApiError(c, first || '登记失败');
+          if (c.status === 401 || c.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: c.status === 401 });
+          throw Object.assign(new Error(msg || '登记失败'), { fatal: true, uploaded: true });
+        }
+      }
+      removeResume(fileMeta(file));
+    } catch (e) {
+      if (e && e.auth) onAuthFail(e.message);
+      if (e && e.cancelled) {
+        if (ctrl.uploadId) await abortServer(ctrl.uploadId, 0);
+        removeResume(fileMeta(file));
+        throw e;
+      }
+      if (e && e.paused) {
+        if (ctrl.uploadId) await abortServer(ctrl.uploadId, 0);
+        upsertResume(fileMeta(file, { folder_id: folder_id, id: '', done: [], status: 'paused' }));
+        throw e;
+      }
+      if (e && e.fatal) throw e;
+      item.setProgress(0);
+      await uploadViaParts(file, item, function (p) { item.setProgress(p); }, ctrl, findResume(file));
+    }
+  }
+  function restorePausedJobs() {
+    if (!canManage || !uploads) return;
+    const list = loadResumeList();
+    if (!list.length) return;
+    uploads.hidden = false;
+    list.forEach(function (job) {
+      const item = addUploadItem(job.name);
+      const pct = job.parts ? Math.round(((job.done && job.done.length) || 0) / job.parts * 100) : 0;
+      item.setProgress(pct);
+      item.setStatus('已暂停，请选择同一文件后续传');
+      item.setMode('pick');
+      item.onPick = function () {
+        const helper = document.createElement('input');
+        helper.type = 'file';
+        helper.addEventListener('change', function () {
+          const f = helper.files && helper.files[0];
+          if (!f) return;
+          if (f.name !== job.name || Number(f.size) !== Number(job.size)) {
+            showToast('请选择同一个文件：' + job.name);
+            return;
+          }
+          item.setMode('run');
+          uploadOne(f, item, findResume(f) || job).then(function () {
+            item.setDone('完成', true);
+            showToast('上传成功');
+            setTimeout(function () { location.reload(); }, 800);
+          }).catch(function (err) {
+            if (err && err.paused) {
+              item.setStatus('已暂停');
+              item.setMode('paused');
+              wirePausedItem(item, f, findResume(f) || job);
+            } else if (err && err.cancelled) {
+              item.setDone('已取消', false);
+            } else {
+              item.setDone((err && err.message) || '失败', false);
+            }
+          });
+        });
+        helper.click();
+      };
+      item.onCancel = function () {
+        abortServer(job.id, job.parts);
+        removeResume(job);
+        item.setDone('已取消', false);
+      };
+    });
+  }
+  if (canManage) restorePausedJobs();
+
   function fallbackCopy(text) {
     const ta = document.createElement('textarea');
     ta.value = text;
@@ -2262,6 +2497,13 @@ async function handleUpload(req: Request): Promise<Response> {
 
 // 直传桶：浏览器先向服务器要一张临时通行证（预签名链接），然后把文件直接传进桶，
 // 不经过服务器转发，绕开平台「60 秒内必须开始返回」的限制，大文件也能慢慢传完。
+// 预签名必须带上 Content-Type，并与浏览器 PUT 时发出的头一致，否则签名校验失败，
+// 浏览器会退回到经服务器的分片转发，国内线路会非常慢。
+function safeMime(s: string): string {
+  const t = (s || "").trim();
+  if (/^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(t)) return t;
+  return "application/octet-stream";
+}
 async function handleUploadUrl(req: Request): Promise<Response> {
   const body = (await req.json()) as { name?: string; type?: string; size?: number };
   const name = (body.name ?? "").trim();
@@ -2269,8 +2511,9 @@ async function handleUploadUrl(req: Request): Promise<Response> {
   if (!name || !(size > 0)) return Response.json({ error: "缺少文件信息" }, { status: 400 });
   if (size > MAX_FILE_SIZE) return Response.json({ error: `文件太大了，单个文件上限 ${fmtSize(MAX_FILE_SIZE)}` }, { status: 413 });
   const id = newId();
-  const url = s3.presign(id, { method: "PUT", expiresIn: 3600 });
-  return Response.json({ id, url });
+  const type = safeMime(body.type ?? "");
+  const url = s3.presign(id, { method: "PUT", expiresIn: 3600, type });
+  return Response.json({ id, url, type });
 }
 
 // 直传完成后浏览器回来登记：确认文件真的在桶里，再把信息写进数据库
