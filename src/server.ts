@@ -145,7 +145,7 @@ function htmlPage(req: Request, html: string, status = 200): Response {
 }
 
 // 网站登录密码（可选）：存在数据库里，在首页就能设置/修改，不用改代码。
-// 设置后只有输对密码的人能打开首页、上传、删除；分享链接照常给别人打开，不受影响。
+// 首页、文件列表和分享下载公开；上传、删除、改文件夹和网站设置需要先登录。
 await sql`CREATE TABLE IF NOT EXISTS site_config (key TEXT PRIMARY KEY, value TEXT)`;
 let adminPwHash: string | null = null;
 async function loadAdminPw() {
@@ -157,8 +157,16 @@ function adminToken(): string {
   return new Bun.CryptoHasher("sha256").update(`admin:${adminPwHash}`).digest("hex");
 }
 function isAuthed(req: Request): boolean {
-  if (!adminPwHash) return true;
+  if (!adminPwHash) return false;
   return parseCookie(req, "fs_admin") === adminToken();
+}
+function canManage(req: Request): boolean {
+  return !!adminPwHash && isAuthed(req);
+}
+function denyManage(asJson = true): Response {
+  const msg = adminPwHash ? "需要先登录" : "请先设置管理员密码";
+  if (asJson) return Response.json({ error: msg }, { status: 401 });
+  return new Response(msg, { status: 401 });
 }
 
 function esc(s: string): string {
@@ -630,6 +638,302 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
 `;
 
 
+const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest stay as production ===== */
+  body {
+    font-family: "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { padding-top: 16px; }
+  .site-nav {
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    margin-bottom: 16px;
+    padding: 0 8px;
+  }
+  html[data-theme="dark"] .site-nav {
+    background: rgba(10, 10, 10, 0.92);
+    box-shadow: none;
+  }
+  .nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 72px;
+    gap: 16px;
+    padding: 0 12px;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand-mark {
+    flex-shrink: 0;
+    width: 42px; height: 42px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  .brand-mark svg { width: 32px; height: 32px; display: block; }
+  .brand-text { min-width: 0; }
+  .brand-text .logo {
+    font-size: 18.4px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+    color: var(--text);
+    margin: 0;
+  }
+  .brand-text .sub-logo {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    line-height: 1.3;
+    margin-top: 1px;
+  }
+
+  .theme-switch {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 0; border: 0; border-radius: 0; background: transparent; flex-shrink: 0;
+  }
+  .theme-switch button {
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--text);
+    padding: 7px 12px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .theme-switch button:hover { border-color: var(--accent); }
+  .theme-switch button[aria-checked="true"] {
+    background: var(--switch-active-bg);
+    color: var(--switch-active-fg);
+    border-color: transparent;
+    font-weight: 700;
+  }
+  .theme-switch .ico { width: 14px; height: 14px; display: block; flex-shrink: 0; }
+  .theme-switch .ico svg { width: 14px; height: 14px; display: block; }
+
+  .hero {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid #cfe8e1;
+    border-radius: 16px;
+    padding: 14px 20px 12px;
+    margin: 0 0 16px;
+    background:
+      radial-gradient(ellipse 80% 60% at 100% 0%, rgba(31, 138, 117, 0.22), transparent 55%),
+      radial-gradient(ellipse 60% 50% at 0% 100%, rgba(197, 232, 224, 0.5), transparent 50%),
+      linear-gradient(135deg, #e8f6f2 0%, #f4fbf8 45%, #ffffff 100%);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    color: var(--text);
+  }
+  html[data-theme="dark"] .hero {
+    border-color: var(--line);
+    background:
+      radial-gradient(ellipse 80% 60% at 100% 0%, rgba(139, 180, 217, 0.16), transparent 55%),
+      radial-gradient(ellipse 60% 50% at 0% 100%, rgba(31, 138, 117, 0.12), transparent 50%),
+      linear-gradient(135deg, #0a0a0a 0%, #111111 50%, #0a0a0a 100%);
+    box-shadow: none;
+  }
+  .hero-dots {
+    position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(rgba(31, 138, 117, 0.16) 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+  html[data-theme="dark"] .hero-dots {
+    background-image: radial-gradient(rgba(139, 180, 217, 0.14) 1px, transparent 1px);
+  }
+  .hero-inner { position: relative; z-index: 1; }
+  .hero-top-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 4px;
+  }
+  .hero-tag {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #187463;
+    background: rgba(31, 138, 117, 0.12);
+    border: 1px solid rgba(31, 138, 117, 0.28);
+  }
+  html[data-theme="dark"] .hero-tag {
+    color: #9fd0c4;
+    background: rgba(31, 138, 117, 0.16);
+    border-color: rgba(139, 180, 217, 0.25);
+  }
+  .hero-toggle {
+    flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid #b7cbc3;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    line-height: 1.3;
+  }
+  html[data-theme="dark"] .hero-toggle {
+    background: rgba(17, 17, 17, 0.9);
+    border-color: var(--line-strong);
+    color: var(--accent);
+  }
+  .hero-toggle:hover { border-color: var(--accent); }
+  .hero h2 {
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    color: var(--text);
+    margin: 0 0 4px;
+  }
+  .hero h2 .slash {
+    color: #0f9d8a;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-weight: 700;
+    letter-spacing: -0.08em;
+    padding: 0 2px;
+  }
+  html[data-theme="dark"] .hero h2 .slash { color: #7dd3c7; }
+  .hero h2 .accent { color: var(--accent); }
+  .hero-lead {
+    color: var(--muted);
+    font-size: 13px;
+    max-width: 640px;
+    line-height: 1.45;
+    margin: 0 0 8px;
+  }
+  .hero-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hero-chip {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid #b7cbc3;
+    padding: 2px 10px;
+    border-radius: 999px;
+  }
+  html[data-theme="dark"] .hero-chip {
+    background: rgba(17, 17, 17, 0.9);
+    border-color: var(--line-strong);
+    color: var(--accent);
+  }
+  .hero.is-collapsed .hero-chips { display: none; }
+  .hero.is-collapsed .hero-lead { margin-bottom: 0; }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 12px 14px 48px; max-width: 100%; }
+    body { overflow-x: hidden; }
+    .site-nav { margin-bottom: 12px; padding: 0 4px; }
+    .nav-inner { min-height: 60px; padding: 8px 8px; gap: 10px; }
+    .brand { gap: 10px; }
+    .brand-mark { width: 36px; height: 36px; border-radius: 10px; }
+    .brand-mark svg { width: 28px; height: 28px; }
+    .brand-text .logo { font-size: 16px; }
+    .brand-text .sub-logo { font-size: 11px; }
+    .theme-switch { gap: 6px; }
+    .theme-switch button {
+      padding: 0; width: 40px; height: 40px; min-width: 40px; min-height: 40px;
+      border-radius: 12px;
+    }
+    .theme-switch .lbl { display: none; }
+    .hero { padding: 12px 14px 10px; border-radius: 14px; margin-bottom: 10px; }
+    .hero h2 { font-size: 20px; }
+    .hero-lead { font-size: 13px; margin-bottom: 0; }
+    .hero-tag { font-size: 9px; padding: 2px 8px; }
+    .hero-top-row { margin-bottom: 4px; }
+    .site-nav { margin-bottom: 10px; }
+    .usage { margin-bottom: 10px; }
+    .upload-block { margin-bottom: 10px; }
+    .settings { margin-bottom: 10px; }
+    .workspace { gap: 10px; }
+    /* flex-basis from desktop row layout must not become height in a column */
+    .upload-target .map-hint { flex: 0 0 auto; height: auto; min-height: 0; }
+    .upload-target { align-items: stretch; padding: 10px 14px; }
+    #drop { padding: 16px 14px; }
+    #drop .icon { width: 40px; height: 40px; margin: 0 auto 8px; }
+    #drop .small { word-break: break-word; overflow-wrap: anywhere; }
+    .toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
+    .toolbar input[type="search"],
+    .toolbar select {
+      flex: 0 0 auto;
+      width: 100%;
+      height: 40px;
+      min-height: 40px;
+      max-height: 40px;
+      padding: 8px 10px;
+      line-height: 1.3;
+    }
+    .card { flex-direction: column; align-items: stretch; gap: 10px; }
+    .actions { display: grid; grid-template-columns: repeat(2, 1fr); width: 100%; gap: 8px; }
+    .actions .btn, .actions .del-form, .actions .move-select { width: 100%; min-height: 40px; }
+    .actions .del-form { display: flex; flex: initial; }
+    .fname { max-width: 100%; }
+    .folder-item .folder-main { min-height: 40px; padding: 8px 14px; }
+    .new-folder-btn { min-height: 40px; padding: 8px 14px; }
+    .folders-scroll { gap: 8px; }
+  }
+
+  .nav-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  .auth-btn {
+    border: 1px solid var(--line-strong);
+    background: var(--panel);
+    color: var(--text);
+    padding: 7px 12px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .auth-btn:hover { border-color: var(--accent); }
+  .auth-btn.primary { border-color: transparent; background: var(--primary-bg); color: var(--primary-fg); }
+  .auth-btn.primary:hover { background: var(--primary-hover); }
+  .authed-badge { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  body.is-guest .manage-only { display: none !important; }
+  body.is-authed .guest-only { display: none !important; }
+  .guest-upload {
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--card-radius);
+    background: var(--panel);
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+    font-size: 13px; color: var(--muted);
+  }
+  .guest-upload p { margin: 0; flex: 1 1 200px; }
+  .login-modal .hint { color: var(--muted); font-size: 13px; margin: 8px 0 14px; }
+  .login-modal form { display: flex; flex-direction: column; gap: 10px; }
+  .login-modal input[type="password"] {
+    background: var(--input-bg); border: 1px solid var(--line); border-radius: 8px;
+    color: var(--text); padding: 9px 12px; outline: none;
+  }
+  .login-modal input:focus { border-color: var(--accent); }
+  .login-modal .err { color: var(--danger); font-size: 12px; min-height: 18px; }
+  @media (max-width: 640px) {
+    .guest-upload { margin-bottom: 10px; padding: 12px 14px; }
+    .auth-btn { min-height: 40px; padding: 8px 12px; }
+    .authed-badge { display: none; }
+  }
+`;
+
 const THEME_BOOT_SCRIPT = `<script>
 (function () {
   var KEY = "wpan-theme";
@@ -648,9 +952,9 @@ const THEME_BOOT_SCRIPT = `<script>
 </script>`;
 
 const THEME_SWITCH_HTML = `<div class="theme-switch" role="radiogroup" aria-label="主题">
-  <button type="button" role="radio" data-mode="system">跟随系统</button>
-  <button type="button" role="radio" data-mode="light">亮色</button>
-  <button type="button" role="radio" data-mode="dark">暗色</button>
+  <button type="button" role="radio" data-mode="system"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/></svg></span><span class="lbl">跟随系统</span></button>
+  <button type="button" role="radio" data-mode="light"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg></span><span class="lbl">亮色</span></button>
+  <button type="button" role="radio" data-mode="dark"><span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg></span><span class="lbl">暗色</span></button>
 </div>`;
 
 const THEME_SWITCH_SCRIPT = `<script>
@@ -707,7 +1011,7 @@ function folderItemHtml(id: string, name: string, count: number): string {
               ${hintHtml}
               <span class="folder-count" data-count-for="${esc(id)}">${count}</span>
             </button>
-            <div class="folder-actions">
+            <div class="folder-actions manage-only">
               <button type="button" class="icon-btn" data-act="rename" aria-label="重命名 ${esc(name)}" title="重命名">${ICON_RENAME}</button>
               <button type="button" class="icon-btn danger" data-act="delete" aria-label="删除 ${esc(name)}" title="删除">${ICON_DELETE}</button>
             </div>
@@ -717,6 +1021,11 @@ function folderItemHtml(id: string, name: string, count: number): string {
 async function renderHome(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const csrf = getCsrfToken(req).token;
+  const authed = canManage(req);
+  const setupMode = !adminPwHash;
+  const loginErr = url.searchParams.has("loginerr");
+  const openLogin = url.searchParams.has("login") || loginErr;
+  const openSetup = url.searchParams.has("setup") || setupMode && url.searchParams.has("pwerr");
   const pwErr = url.searchParams.has("pwerr");
   const files = await listFiles();
   const folders = await listFolders();
@@ -748,10 +1057,10 @@ async function renderHome(req: Request): Promise<Response> {
           <button type="button" class="btn primary" onclick="copyLink('${f.id}')">复制链接</button>
           <a class="btn" href="/f/${f.id}?dl=1">下载</a>
           ${f.password
-            ? `<button type="button" class="btn" onclick="setFilePassword('${f.id}', true, event)">改密码</button>`
-            : `<button type="button" class="btn" onclick="setFilePassword('${f.id}', false, event)">设密码</button>`}
-          <select class="move-select" aria-label="移动 ${esc(f.name)} 到文件夹"></select>
-          <form method="post" action="/delete/${f.id}" class="del-form" onsubmit="return confirm('删除这个文件？')">
+            ? `<button type="button" class="btn manage-only" onclick="setFilePassword('${f.id}', true, event)">改密码</button>`
+            : `<button type="button" class="btn manage-only" onclick="setFilePassword('${f.id}', false, event)">设密码</button>`}
+          <select class="move-select manage-only" aria-label="移动 ${esc(f.name)} 到文件夹"></select>
+          <form method="post" action="/delete/${f.id}" class="del-form manage-only" onsubmit="return confirm('删除这个文件？')">
             <input type="hidden" name="csrf" value="${csrf}">
             <button class="btn danger" type="submit">删除</button>
           </form>
@@ -771,29 +1080,70 @@ ${THEME_BOOT_SCRIPT}
 <style>
 ${THEME_CSS}
 ${HOME_CSS}
+${HEADER_CSS}
 </style>
 </head>
-<body>
-<header class="site-header">
-  <div class="header-inner">
-    <div>
-      <h1>文件分享站</h1>
-      <p class="tagline">上传文件，生成分享链接，对方打开即可预览或下载</p>
-    </div>
-    <div class="header-actions">
-      ${THEME_SWITCH_HTML}
-      ${adminPwHash ? `<form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="btn" type="submit">退出登录</button></form>` : ""}
-    </div>
-  </div>
-</header>
+<body class="${authed ? "is-authed" : "is-guest"}${setupMode ? " needs-setup" : ""}">
 <div class="wrap">
+  <header class="site-nav">
+    <div class="nav-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 100 100" fill="none">
+            <rect x="3" y="3" width="94" height="94" rx="22" stroke="#10B981" stroke-width="5"/>
+            <path d="M50 14L80 25C80 50 70 72 50 86C30 72 20 50 20 25L50 14Z" fill="#10B981"/>
+            <path d="M30 44h16l5 5h19v26H30V44z" fill="#064E3B" opacity="0.85"/>
+            <path d="M32 48h36v20H32z" fill="#047857"/>
+            <path d="M36 54h16v2.8H36z" fill="#A7F3D0"/>
+            <path d="M36 60h28v2.8H36z" fill="#ECFDF5"/>
+            <circle cx="62" cy="42" r="5" fill="#F59E0B"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1 class="logo">文件分享站</h1>
+          <span class="sub-logo">WPAN-GX</span>
+        </div>
+      </div>
+      <div class="nav-actions">
+        ${THEME_SWITCH_HTML}
+        ${authed
+          ? `<span class="authed-badge">已登录</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="auth-btn" type="submit">退出</button></form>`
+          : setupMode
+            ? `<button type="button" class="auth-btn primary" id="setup-btn">设置密码</button>`
+            : `<button type="button" class="auth-btn primary" id="login-btn">登录</button>`}
+      </div>
+    </div>
+  </header>
+
+  <section class="hero" id="heroCard">
+    <div class="hero-dots" aria-hidden="true"></div>
+    <div class="hero-inner">
+      <div class="hero-top-row">
+        <span class="hero-tag">⚡ EDGE-NATIVE FILE PIPELINE</span>
+        <button type="button" class="hero-toggle" id="heroToggle">收起 ▴</button>
+      </div>
+      <h2><span>WPAN</span> <span class="slash">//</span> <span class="accent">FILES</span></h2>
+      <p class="hero-lead">上传文件，生成分享链接，对方打开即可预览或下载</p>
+      <div class="hero-chips">
+        <span class="hero-chip">直传对象存储</span>
+        <span class="hero-chip">密码分享</span>
+        <span class="hero-chip">扩展名自动归类</span>
+      </div>
+    </div>
+  </section>
 
   <div class="usage">
     <div class="usage-top"><span>存储用量</span><span>已用 <b>${fmtSize(total)}</b> · 共 ${files.length} 个文件</span></div>
     <div class="bar-track" aria-hidden="true"><div class="bar-fill" style="width:${usagePct}%"></div></div>
   </div>
 
-  <div class="upload-block">
+  <div class="guest-upload guest-only">
+    <p>${setupMode ? "要上传或管理文件，请先设置管理员密码。设置后，首页和下载仍然公开。" : "登录后可以上传、删除和管理文件夹。浏览和下载无需登录。"}</p>
+    ${setupMode
+      ? `<button type="button" class="btn primary" id="guest-setup-btn">设置管理员密码</button>`
+      : `<button type="button" class="btn primary" id="guest-login-btn">登录</button>`}
+  </div>
+  <div class="upload-block manage-only">
     <div id="drop" role="button" tabindex="0" aria-label="上传一个或多个文件，拖到这里或按回车选择">
       <div class="icon">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
@@ -811,15 +1161,15 @@ ${HOME_CSS}
 
   <div id="uploads" class="uploads" hidden></div>
 
-  <details class="settings"${pwErr ? " open" : ""}>
+  <details class="settings${authed || setupMode ? "" : " manage-only"}"${pwErr || openSetup ? " open" : ""}>
     <summary>网站设置</summary>
-    <p class="hint">可在这里设置网站登录密码。设置后，打开首页、上传和删除需要先登录；分享链接不受影响。</p>
+    <p class="hint">设置管理员密码后，上传、删除、改文件夹和网站设置需要先登录。首页、文件列表和分享下载仍然公开。</p>
     <div class="pwrow">
       <span>登录密码</span>
       <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
         <input type="hidden" name="csrf" value="${csrf}">
         ${adminPwHash ? `<input name="old" type="password" autocomplete="current-password" placeholder="当前密码" aria-label="当前密码">` : ""}
-        <input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后打开首页要先登录，部署完先自己设好"}" aria-label="新密码">
+        <input name="new" type="password" autocomplete="new-password" placeholder="${adminPwHash ? "新密码（留空 = 取消登录密码）" : "设置后，上传和管理需要登录"}" aria-label="新密码">
         <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
       </form>
     </div>
@@ -846,9 +1196,9 @@ ${HOME_CSS}
           <div class="folder-sep" role="separator"></div>
           ${folders.map((f) => folderItemHtml(f.id, f.name, counts[f.id] || 0)).join("")}
         </nav>
-        <button type="button" class="btn new-folder-btn" id="new-folder-btn">+ 新建文件夹</button>
+        <button type="button" class="btn new-folder-btn manage-only" id="new-folder-btn">+ 新建文件夹</button>
       </div>
-      <div class="folder-selected-bar" id="folder-selected-bar" hidden>
+      <div class="folder-selected-bar manage-only" id="folder-selected-bar" hidden>
         <span class="sel-name" id="sel-bar-name"></span>
         <button type="button" class="btn" id="sel-bar-rename">重命名</button>
         <button type="button" class="btn danger" id="sel-bar-delete">删除</button>
@@ -885,6 +1235,20 @@ ${HOME_CSS}
   </div>
 
   <footer>知道链接的人都能上传和下载，请不要公开网址。<br>免费档每月下载流量 10GB，超出后当月暂停、下月恢复。</footer>
+</div>
+<div id="login-modal" class="pv-overlay login-modal" style="display:${openLogin ? "flex" : "none"}" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+  <div class="modal-win">
+    <div class="modal-body">
+      <div id="login-modal-title" class="fname" style="font-size:16px;font-weight:700;color:var(--text)">管理员登录</div>
+      <p class="hint">登录后可以上传、删除和管理文件夹。浏览和下载无需登录。</p>
+      <form method="post" action="/login">
+        <input type="hidden" name="csrf" value="${csrf}">
+        <input type="password" name="password" autocomplete="current-password" placeholder="登录密码" aria-label="登录密码" ${openLogin ? "autofocus" : ""}>
+        <button class="btn primary" type="submit">登录</button>
+      </form>
+      <div class="err">${loginErr ? "密码不对，请再试一次" : ""}</div>
+    </div>
+  </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="preview" class="pv-overlay" style="display:none" role="dialog" aria-modal="true" aria-labelledby="pv-title">
@@ -951,6 +1315,57 @@ ${HOME_CSS}
     const headers = Object.assign({ 'x-csrf-token': csrfToken }, opts.headers || {});
     return fetch(url, Object.assign({}, opts, { headers }));
   }
+  const canManage = document.body.classList.contains('is-authed');
+  const needsSetup = document.body.classList.contains('needs-setup');
+  const loginModal = document.getElementById('login-modal');
+  function openLoginModal() {
+    if (needsSetup) {
+      openSetup();
+      return;
+    }
+    if (!loginModal) return;
+    loginModal.style.display = 'flex';
+    const inp = loginModal.querySelector('input[name="password"]');
+    if (inp) inp.focus();
+  }
+  function closeLoginModal() {
+    if (loginModal) loginModal.style.display = 'none';
+  }
+  function openSetup() {
+    const box = document.querySelector('details.settings');
+    if (box) {
+      box.open = true;
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const inp = box.querySelector('input[name="new"]');
+      if (inp) inp.focus();
+    }
+    showToast('请先设置管理员密码');
+  }
+  function requireManage() {
+    if (canManage) return true;
+    if (needsSetup) openSetup();
+    else openLoginModal();
+    return false;
+  }
+  document.getElementById('login-btn')?.addEventListener('click', openLoginModal);
+  document.getElementById('guest-login-btn')?.addEventListener('click', openLoginModal);
+  document.getElementById('setup-btn')?.addEventListener('click', openSetup);
+  document.getElementById('guest-setup-btn')?.addEventListener('click', openSetup);
+  if (loginModal) {
+    loginModal.addEventListener('click', function (e) { if (e.target === loginModal) closeLoginModal(); });
+  }
+  (function initHero() {
+    var hero = document.getElementById('heroCard');
+    var btn = document.getElementById('heroToggle');
+    if (!hero || !btn) return;
+    function update() { btn.textContent = hero.classList.contains('is-collapsed') ? '展开 ▾' : '收起 ▴'; }
+    if (window.innerWidth < 640) hero.classList.add('is-collapsed');
+    update();
+    btn.addEventListener('click', function () {
+      hero.classList.toggle('is-collapsed');
+      update();
+    });
+  })();
   const drop = document.getElementById('drop');
   const input = document.getElementById('file');
   const toast = document.getElementById('toast');
@@ -962,12 +1377,14 @@ ${HOME_CSS}
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
   }
-  drop.addEventListener('click', () => input.click());
-  drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+  if (drop && input) {
+  drop.addEventListener('click', () => { if (!requireManage()) return; input.click(); });
+  drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!requireManage()) return; input.click(); } });
   drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files.length) uploadAll(e.dataTransfer.files); });
+  drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (!requireManage()) return; if (e.dataTransfer.files.length) uploadAll(e.dataTransfer.files); });
   input.addEventListener('change', () => { if (input.files.length) uploadAll(input.files); });
+  }
   function addUploadItem(name) {
     const el = document.createElement('div');
     el.className = 'upload-item';
@@ -982,6 +1399,7 @@ ${HOME_CSS}
     };
   }
   async function uploadAll(fileList) {
+    if (!requireManage()) return;
     const files = Array.from(fileList);
     if (!files.length) return;
     uploads.hidden = false;
@@ -1088,6 +1506,7 @@ ${HOME_CSS}
     pwModalOpener = null;
   }
   function setFilePassword(id, has, ev) {
+    if (!requireManage()) return;
     pwModalId = id;
     pwModalHas = has;
     pwModalOpener = ev && ev.currentTarget ? ev.currentTarget : document.activeElement;
@@ -1311,6 +1730,7 @@ ${HOME_CSS}
     const delModal = document.getElementById('del-folder-modal');
     let pendingDelete = null;
     function openDelete(id) {
+      if (!requireManage()) return;
       pendingDelete = id;
       const n = recount()[id] || 0;
       document.getElementById('del-folder-name').textContent = folderName(id);
@@ -1351,6 +1771,7 @@ ${HOME_CSS}
     const nameTitle = document.getElementById('name-folder-title');
     let renameId = null;
     function openCreate() {
+      if (!requireManage()) return;
       renameId = null;
       nameTitle.textContent = '新建文件夹';
       nameInput.value = '';
@@ -1358,6 +1779,7 @@ ${HOME_CSS}
       setTimeout(function () { nameInput.focus(); }, 30);
     }
     function openRename(id) {
+      if (!requireManage()) return;
       renameId = id;
       nameTitle.textContent = '重命名文件夹';
       nameInput.value = folderName(id);
@@ -1456,6 +1878,7 @@ ${HOME_CSS}
     if (list) list.addEventListener('change', async function (e) {
       const sel = e.target.closest('.move-select');
       if (!sel || !sel.value) return;
+      if (!requireManage()) { fillMoveSelect(sel, sel.closest('.card')?.dataset.folder); return; }
       const card = sel.closest('.card');
       const dest = sel.value;
       const r = await api('/move-file/' + encodeURIComponent(card.dataset.id), {
@@ -1617,9 +2040,9 @@ ${THEME_SWITCH_SCRIPT}
 async function handleLogin(req: Request): Promise<Response> {
   const form = await req.formData().catch(() => null);
   const pw = String(form?.get("password") ?? "");
-  if (!adminPwHash) return renderLoginPage(req, true);
+  if (!adminPwHash) return redirectTo(req, "/?setup=1");
   const check = await verifySecret(pw, adminPwHash);
-  if (!check.ok) return renderLoginPage(req, true);
+  if (!check.ok) return redirectTo(req, "/?loginerr=1");
   // 旧版无盐 SHA256 登录成功后升级为加盐哈希，下次仍用同一密码
   if (check.upgradeTo) {
     adminPwHash = check.upgradeTo;
@@ -1704,7 +2127,7 @@ ${THEME_SWITCH_SCRIPT}
 }
 
 async function handleCreateFolder(req: Request): Promise<Response> {
-  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isAuthed(req)) return denyManage();
   const body = (await req.json().catch(() => ({}))) as { name?: string };
   const name = normalizeFolderName(body.name);
   if (!name) return Response.json({ error: "请填写文件夹名称（40 个字以内）" }, { status: 400 });
@@ -1717,7 +2140,7 @@ async function handleCreateFolder(req: Request): Promise<Response> {
 }
 
 async function handleRenameFolder(id: string, req: Request): Promise<Response> {
-  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isAuthed(req)) return denyManage();
   if (!isFolderId(id)) return Response.json({ error: "文件夹不存在" }, { status: 404 });
   const body = (await req.json().catch(() => ({}))) as { name?: string };
   const name = normalizeFolderName(body.name);
@@ -1731,7 +2154,7 @@ async function handleRenameFolder(id: string, req: Request): Promise<Response> {
 }
 
 async function handleDeleteFolder(id: string, req: Request): Promise<Response> {
-  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isAuthed(req)) return denyManage();
   if (!isFolderId(id)) return Response.json({ error: "文件夹不存在" }, { status: 404 });
   const rows = (await sql`DELETE FROM folders WHERE id = ${id} RETURNING id`) as { id: string }[];
   if (rows.length === 0) return Response.json({ error: "文件夹不存在" }, { status: 404 });
@@ -1739,7 +2162,7 @@ async function handleDeleteFolder(id: string, req: Request): Promise<Response> {
 }
 
 async function handleMoveFile(id: string, req: Request): Promise<Response> {
-  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isAuthed(req)) return denyManage();
   if (!isFolderId(id)) return Response.json({ error: "文件不存在" }, { status: 404 });
   const body = (await req.json().catch(() => ({}))) as { folder_id?: string | null };
   const raw = body.folder_id;
@@ -1755,7 +2178,7 @@ async function handleMoveFile(id: string, req: Request): Promise<Response> {
 
 // 给某个文件设/改/取消分享密码（在文件卡片上操作；新密码哈希存储，无法再查看原文）
 async function handleSetFilePassword(id: string, req: Request): Promise<Response> {
-  if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+  if (!isAuthed(req)) return denyManage();
   const body = (await req.json().catch(() => ({}))) as { password?: string };
   const pw = (body.password ?? "").trim();
   const stored = pw ? await hashSecret(pw) : null;
@@ -1933,15 +2356,15 @@ Bun.serve({
         if (json) return Response.json({ error: "请求已过期，请刷新页面后重试" }, { status: 403 });
         return new Response("请求已过期，请刷新页面后重试", { status: 403 });
       }
-      // 登录/退出/设密码（设密码时函数内部会校验旧密码）；分享链接（/f/、/view/、/unlock/）也不拦登录
+      // 登录/退出/设密码（设密码时函数内部会校验旧密码）；分享链接（/f/、/view/、/unlock/）公开
       if (req.method === "POST" && url.pathname === "/login") return await handleLogin(req);
       if (req.method === "POST" && url.pathname === "/logout") return handleLogout(req);
       if (req.method === "POST" && url.pathname === "/set-password") return await handleSetPassword(req);
-      // 管理区（首页、上传、删除）要先登录；没设登录密码时 isAuthed 直接放行
-      if (req.method === "GET" && url.pathname === "/") return isAuthed(req) ? await renderHome(req) : renderLoginPage(req);
-      if (req.method === "POST" && url.pathname === "/upload") return isAuthed(req) ? await handleUpload(req) : Response.json({ error: "需要先登录" }, { status: 401 });
-      if (req.method === "POST" && url.pathname === "/upload-url") return isAuthed(req) ? await handleUploadUrl(req) : Response.json({ error: "需要先登录" }, { status: 401 });
-      if (req.method === "POST" && url.pathname === "/complete") return isAuthed(req) ? await handleComplete(req) : Response.json({ error: "需要先登录" }, { status: 401 });
+      // 首页、文件列表公开；上传、删除等管理操作要先登录
+      if (req.method === "GET" && url.pathname === "/") return await renderHome(req);
+      if (req.method === "POST" && url.pathname === "/upload") return isAuthed(req) ? await handleUpload(req) : denyManage();
+      if (req.method === "POST" && url.pathname === "/upload-url") return isAuthed(req) ? await handleUploadUrl(req) : denyManage();
+      if (req.method === "POST" && url.pathname === "/complete") return isAuthed(req) ? await handleComplete(req) : denyManage();
       if (req.method === "POST" && url.pathname.startsWith("/set-file-password/")) return await handleSetFilePassword(url.pathname.slice(19), req);
       if (req.method === "POST" && url.pathname.startsWith("/unlock/")) return await handleUnlock(url.pathname.slice(8), req);
       if (req.method === "GET" && url.pathname.startsWith("/f/")) return await handleDownload(url.pathname.slice(3), req, false);
@@ -1951,7 +2374,7 @@ Bun.serve({
       if (req.method === "POST" && url.pathname.startsWith("/delete-folder/")) return await handleDeleteFolder(url.pathname.slice(15), req);
       if (req.method === "POST" && url.pathname.startsWith("/move-file/")) return await handleMoveFile(url.pathname.slice(11), req);
       if (req.method === "POST" && url.pathname.startsWith("/delete/")) {
-        if (!isAuthed(req)) return Response.json({ error: "需要先登录" }, { status: 401 });
+        if (!isAuthed(req)) return denyManage();
         const id = url.pathname.slice(8);
         if (!isFolderId(id)) return new Response("Not Found", { status: 404 });
         await sql`DELETE FROM file_meta WHERE id = ${id}`;
