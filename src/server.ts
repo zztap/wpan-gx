@@ -1820,8 +1820,13 @@ ${HEADER_CSS}
         throw e;
       }
       if (e && e.fatal) throw e;
-      item.setProgress(0);
-      await uploadViaParts(file, item, function (p) { item.setProgress(p); }, ctrl, findResume(file));
+      if (ctrl.uploadId) await abortServer(ctrl.uploadId, 0);
+      var raw = (e && e.message) || '';
+      var msg = '直传到存储桶失败，已停止，不会改走分片转发';
+      if (raw === 'url') msg = '无法开始直传，已停止，不会改走分片转发';
+      else if (/^put:\d+$/.test(raw)) msg = '直传到存储桶失败（' + raw.slice(4) + '），已停止，不会改走分片转发';
+      else if (raw && raw !== 'put') msg = raw;
+      throw new Error(msg);
     }
   }
   function restorePausedJobs() {
