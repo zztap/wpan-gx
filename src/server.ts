@@ -726,6 +726,35 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
     .folder-selected-bar.is-on { display: flex; }
     .folder-selected-bar .sel-name { color: var(--text); font-weight: 600; margin-right: auto; }
   }
+  .side-extras { margin-top: 2px; }
+  .side-sep { height: 1px; background: var(--line); margin: 8px 8px; }
+  .side-block { padding: 2px 8px 2px; }
+  .side-head { font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 2px 6px; }
+  .side-date {
+    font-size: 13.5px; font-weight: 650; color: var(--text);
+    font-variant-numeric: tabular-nums; letter-spacing: -0.02em; line-height: 1.4;
+  }
+  .side-file {
+    font-size: 12px; color: var(--muted); margin-top: 3px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4;
+  }
+  .side-stat { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.45; }
+  .side-stat b { font-weight: 650; }
+  .side-hint { font-size: 11px; color: var(--faint); margin-top: 3px; line-height: 1.4; }
+  @media (max-width: 800px) {
+    .side-extras {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px;
+      margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line);
+    }
+    .side-sep { display: none; }
+    .side-block {
+      padding: 8px 10px 10px; border: 1px solid var(--line);
+      border-radius: 8px; background: var(--panel-2);
+    }
+  }
+  @media (max-width: 520px) {
+    .side-extras { grid-template-columns: 1fr; }
+  }
 `;
 
 
@@ -1091,6 +1120,10 @@ async function renderHome(req: Request): Promise<Response> {
     counts[fid] = (counts[fid] || 0) + 1;
   }
   const total = files.reduce((s, f) => s + Number(f.size), 0);
+  // 列表已按 created_at 倒序，第一条就是最近上传
+  const latest = files[0] ?? null;
+  const lastUploadAt = latest ? new Date(latest.created_at).toLocaleString("zh-CN", { hour12: false }) : "";
+  // Prisma Compute 出站流量目前只有控制台可查，CLI/API 尚未提供，这里不编造用量
   // 用量条按约 10GB 做视觉参考（免费档出站流量额度），不是桶容量上限
   const usagePct = Math.min(100, Math.round((total / (10 * 1024 * 1024 * 1024)) * 100));
   const cards = files
@@ -1265,6 +1298,20 @@ ${HEADER_CSS}
           ${folders.map((f) => folderItemHtml(f.id, f.name, counts[f.id] || 0)).join("")}
         </nav>
         <button type="button" class="btn new-folder-btn manage-only" id="new-folder-btn">+ 新建文件夹</button>
+      </div>
+      <div class="side-extras">
+        <div class="side-sep" role="separator"></div>
+        <section class="side-block" aria-labelledby="last-upload-head">
+          <div class="side-head" id="last-upload-head">最后上传</div>
+          ${latest ? `<div class="side-date">${esc(lastUploadAt)}</div>
+          <div class="side-file" title="${esc(latest.name)}">${esc(latest.name)}</div>` : `<div class="side-file">暂无上传</div>`}
+        </section>
+        <div class="side-sep" role="separator"></div>
+        <section class="side-block" aria-labelledby="traffic-head">
+          <div class="side-head" id="traffic-head">本月下载流量</div>
+          <div class="side-stat">已用 <b>暂无统计</b> / 10 GB</div>
+          <div class="side-hint">免费档额度，超出后当月暂停、下月恢复</div>
+        </section>
       </div>
       <div class="folder-selected-bar manage-only" id="folder-selected-bar" hidden>
         <span class="sel-name" id="sel-bar-name"></span>
@@ -2005,7 +2052,7 @@ ${HEADER_CSS}
     const folderList = document.getElementById('folder-list');
     const selBar = document.getElementById('folder-selected-bar');
     const selBarName = document.getElementById('sel-bar-name');
-    const PAGE_SIZE = 20;
+    const PAGE_SIZE = 7;
     let page = 1;
     let currentFolder = 'all';
     const SYSTEM = { all: 1, uncat: 1 };
