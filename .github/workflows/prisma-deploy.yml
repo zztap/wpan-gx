@@ -2,6 +2,7 @@ name: prisma-deploy
 
 on:
   push:
+    branches: [usw-deploy]
   workflow_dispatch:
 
 concurrency:
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   deploy:
-    if: github.ref_type == 'branch'
+    if: github.ref == 'refs/heads/usw-deploy'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -30,3 +31,6 @@ jobs:
         with:
           module: module.mjs
           build-command: npm run build
+          environment: production
+        env:
+          PRISMA_REGION: us-west-1
