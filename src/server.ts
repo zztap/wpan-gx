@@ -537,7 +537,15 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   html[data-theme="light"] .tag.gen { color: #555; border-color: #d5d5d5; background: #f4f4f4; }
 
   .meta { flex: 1; min-width: 0; }
-  .fname { font-size: 14.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fname { font-size: 14.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
+  .fname.is-expandable { cursor: pointer; }
+  .fname.is-expanded {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: unset;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
   .fsub { font-size: 12px; color: var(--muted); margin-top: 3px; }
   .actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; flex-wrap: nowrap; }
   .actions .btn,
@@ -737,6 +745,7 @@ const HOME_CSS = `.wrap { max-width: 1080px; margin: 0 auto; padding: 8px 20px 6
   .side-file {
     font-size: 12px; color: var(--muted); margin-top: 3px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4;
+    min-width: 0; max-width: 100%;
   }
   .side-stat { font-size: 13px; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.45; }
   .side-stat b { font-weight: 650; }
@@ -967,20 +976,9 @@ const HEADER_CSS = `/* ===== preview: slim nav + hero only; usage bar + rest sta
     .card { flex-direction: column; align-items: stretch; gap: 10px; max-width: 100%; min-width: 0; }
     .meta { flex: 0 1 auto; width: 100%; max-width: 100%; min-width: 0; }
     .tag { align-self: flex-start; max-width: 100%; }
-    .fname {
-      max-width: 100%;
-      white-space: normal;
-      overflow: visible;
-      text-overflow: unset;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
+    .fname { max-width: 100%; min-width: 0; }
     .fsub { overflow-wrap: anywhere; word-break: break-word; }
-    .side-file {
-      white-space: normal;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
+    .side-file { min-width: 0; max-width: 100%; }
     #file-list, .files { max-width: 100%; min-width: 0; }
     html { overflow-x: hidden; }
     .folder-item .folder-main { min-height: 40px; padding: 8px 14px; }
@@ -2230,6 +2228,51 @@ ${HEADER_CSS}
         prev.disabled = page <= 1;
         next.disabled = page >= pages;
       }
+      requestAnimationFrame(markExpandableNames);
+    }
+    function markExpandableNames() {
+      if (!list) return;
+      list.querySelectorAll('.fname').forEach(function (el) {
+        var card = el.closest('.card');
+        if (card && card.style.display === 'none') {
+          el.classList.remove('is-expanded', 'is-expandable');
+          el.removeAttribute('aria-expanded');
+          el.removeAttribute('role');
+          el.removeAttribute('tabindex');
+          return;
+        }
+        if (el.classList.contains('is-expanded')) {
+          el.classList.add('is-expandable');
+          el.setAttribute('role', 'button');
+          el.setAttribute('tabindex', '0');
+          el.setAttribute('aria-expanded', 'true');
+          return;
+        }
+        var overflow = el.scrollWidth > el.clientWidth + 1;
+        el.classList.toggle('is-expandable', overflow);
+        if (overflow) {
+          el.setAttribute('role', 'button');
+          el.setAttribute('tabindex', '0');
+          el.setAttribute('aria-expanded', 'false');
+        } else {
+          el.removeAttribute('aria-expanded');
+          el.removeAttribute('role');
+          el.removeAttribute('tabindex');
+        }
+      });
+    }
+    function toggleFname(el) {
+      if (!el || !el.classList.contains('is-expandable') && !el.classList.contains('is-expanded')) return;
+      var open = !el.classList.contains('is-expanded');
+      list.querySelectorAll('.fname.is-expanded').forEach(function (other) {
+        if (other !== el) {
+          other.classList.remove('is-expanded');
+          other.setAttribute('aria-expanded', 'false');
+        }
+      });
+      el.classList.toggle('is-expanded', open);
+      el.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (!open) requestAnimationFrame(markExpandableNames);
     }
     function selectFolder(id, syncUpload) {
       currentFolder = id;
@@ -2399,6 +2442,12 @@ ${HEADER_CSS}
     });
 
     if (list) list.addEventListener('click', function (e) {
+      var fnameEl = e.target.closest('.fname');
+      if (fnameEl && list.contains(fnameEl)) {
+        toggleFname(fnameEl);
+        if (!e.target.closest('.card-menu') && !e.target.closest('.more-btn')) closeCardMenu();
+        return;
+      }
       var actEl = e.target.closest('[data-act]');
       if (!actEl) {
         if (!e.target.closest('.card-menu') && !e.target.closest('.more-btn')) closeCardMenu();
@@ -2474,6 +2523,15 @@ ${HEADER_CSS}
     if (kind) kind.addEventListener('change', function () { page = 1; apply(); });
     if (prev) prev.addEventListener('click', function () { page--; apply(); });
     if (next) next.addEventListener('click', function () { page++; apply(); });
+    if (list) list.addEventListener('keydown', function (e) {
+      var fnameEl = e.target.closest && e.target.closest('.fname');
+      if (!fnameEl || !list.contains(fnameEl)) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleFname(fnameEl);
+      }
+    });
+    window.addEventListener('resize', function () { requestAnimationFrame(markExpandableNames); });
 
     refreshUploadOptions('auto');
     refreshAllMoveMenus();
