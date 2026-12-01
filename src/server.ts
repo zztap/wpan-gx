@@ -208,6 +208,33 @@ function fmtSize(n: number): string {
   return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
 }
 
+// 本站下载字节按北京时间（Asia/Shanghai）自然月累计，不是 Prisma 控制台的出站用量
+function shanghaiMonthKey(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit" }).format(now);
+}
+function downloadBytesKey(now = new Date()): string {
+  return "download_bytes_" + shanghaiMonthKey(now);
+}
+async function addDownloadBytes(n: number): Promise<void> {
+  if (!Number.isFinite(n) || n <= 0) return;
+  const bytes = Math.floor(n);
+  const key = downloadBytesKey();
+  try {
+    await sql`
+      INSERT INTO site_config (key, value) VALUES (${key}, ${String(bytes)})
+      ON CONFLICT (key) DO UPDATE SET value = (CAST(site_config.value AS BIGINT) + ${bytes})::text
+    `;
+  } catch (e) {
+    console.error(e);
+  }
+}
+async function monthDownloadBytes(): Promise<number> {
+  const rows = (await sql`SELECT value FROM site_config WHERE key = ${downloadBytesKey()}`) as { value: string }[];
+  if (!rows.length) return 0;
+  const n = Number(rows[0]!.value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 function newId(): string {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   let id = "";
@@ -1209,9 +1236,10 @@ async function renderHome(req: Request): Promise<Response> {
   // 列表已按 created_at 倒序，第一条就是最近上传
   const latest = files[0] ?? null;
   const lastUploadAt = latest ? new Date(latest.created_at).toLocaleString("zh-CN", { hour12: false }) : "";
-  // Prisma Compute 出站流量目前只有控制台可查，CLI/API 尚未提供，这里不编造用量
   // 用量条按约 10GB 做视觉参考（免费档出站流量额度），不是桶容量上限
   const usagePct = Math.min(100, Math.round((total / (10 * 1024 * 1024 * 1024)) * 100));
+  // 侧边栏流量是本站累计的下载/预览字节，不是 Prisma 控制台出站用量
+  const monthBytes = await monthDownloadBytes();
   const cards = files
     .map((f) => {
       const k = fileKind(f.name);
@@ -1367,8 +1395,8 @@ ${HEADER_CSS}
         <div class="side-sep" role="separator"></div>
         <section class="side-block" aria-labelledby="traffic-head">
           <div class="side-head" id="traffic-head">本月下载流量</div>
-          <div class="side-stat">已用 <b>暂无统计</b> / 10 GB</div>
-          <div class="side-hint">免费档额度，超出后当月暂停、下月恢复</div>
+          <div class="side-stat">已用 <b>${esc(fmtSize(monthBytes))}</b> / 10 GB</div>
+          <div class="side-hint">本站统计，上线后开始累计，与控制台出站用量可能不同。免费档每月 10GB，超出后当月暂停、下月恢复</div>
         </section>
       </div>
       <div class="folder-selected-bar manage-only" id="folder-selected-bar" hidden>
@@ -3147,11 +3175,13 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
     if (start > end || start >= total) {
       return new Response(null, { status: 416, headers: { "content-range": `bytes */${total}` } });
     }
+    const sent = end - start + 1;
+    await addDownloadBytes(sent);
     return new Response(obj.slice(start, end + 1).stream(), {
       status: 206,
       headers: {
         "content-type": f.mime,
-        "content-length": String(end - start + 1),
+        "content-length": String(sent),
         "content-range": `bytes ${start}-${end}/${total}`,
         "accept-ranges": "bytes",
         "content-disposition": disposition,
@@ -3160,6 +3190,7 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
     });
   }
   // 流式下载：边从桶里读边发给浏览器，大文件不占内存
+  await addDownloadBytes(total);
   return new Response(obj.stream(), {
     headers: {
       "content-type": f.mime,
