@@ -1442,11 +1442,25 @@ ${HEADER_CSS}
     if (needsSetup) openSetup();
     else openLoginModal();
   }
+  function lastJson(text) {
+    const lines = String(text || "").trim().split(/\n+/).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try { return JSON.parse(lines[i]); } catch {}
+    }
+    return null;
+  }
+  function timeoutMessage(status, text) {
+    if (status === 504 || /gateway time-out|openresty/i.test(String(text || ""))) {
+      return "文件较大，上传超时。请保持登录后重试，不要关掉页面。";
+    }
+    return "";
+  }
   async function uploadOne(file, item) {
     item.setProgress(0);
+    const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
+    const completeBody = (id) => JSON.stringify({ id, name: file.name, type: file.type, size: file.size, folder_id });
     try {
       // 直传桶：先向服务器要临时通行证，再把文件直接传进桶，绕开平台 60 秒限制
-      const folder_id = (document.getElementById('upload-folder')?.value) || 'auto';
       const r = await api('/upload-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, type: file.type, size: file.size }) });
       if (!r.ok) {
         const msg = await readApiError(r, '无法开始上传');
@@ -1455,16 +1469,22 @@ ${HEADER_CSS}
       }
       const { id, url } = await r.json();
       await putDirect(url, file, (p) => item.setProgress(p));
-      const c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size, folder_id }) });
+      let c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: completeBody(id) });
       if (!c.ok) {
-        const msg = await readApiError(c, '登记失败');
-        if (c.status === 401 || c.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: c.status === 401 });
-        throw new Error(msg || '登记失败');
+        const first = await readApiError(c, '登记失败');
+        if (c.status === 401 || c.status === 403) throw Object.assign(new Error(first), { fatal: true, auth: c.status === 401 });
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        c = await api('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: completeBody(id) });
+        if (!c.ok) {
+          const msg = await readApiError(c, first || '登记失败');
+          if (c.status === 401 || c.status === 403) throw Object.assign(new Error(msg), { fatal: true, auth: c.status === 401 });
+          throw Object.assign(new Error(msg || '登记失败'), { fatal: true, uploaded: true });
+        }
       }
     } catch (e) {
       if (e && e.auth) onAuthFail(e.message);
       if (e && e.fatal) throw e;
-      // 直传不行（比如桶不允许浏览器直传）就走服务器转发
+      // 直传不行（比如桶不允许浏览器直传）就走服务器转发；服务端会先返回数据，避免 60 秒超时
       item.setProgress(0);
       await uploadViaServer(file, (p) => item.setProgress(p));
     }
@@ -1493,15 +1513,14 @@ ${HEADER_CSS}
         if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100));
       };
       xhr.onload = () => {
-        if (xhr.status === 200) resolve();
-        else {
-          let msg = '上传失败';
-          try { msg = JSON.parse(xhr.responseText).error || '上传失败'; } catch {}
-          if (xhr.status === 401) onAuthFail(msg);
-          reject(new Error(msg));
-        }
+        const text = xhr.responseText || '';
+        const data = lastJson(text);
+        if (data && data.id) { resolve(); return; }
+        let msg = (data && data.error) || timeoutMessage(xhr.status, text) || '上传失败';
+        if (xhr.status === 401) onAuthFail(msg);
+        reject(new Error(msg));
       };
-      xhr.onerror = () => reject(new Error('上传失败，请检查网络后重试'));
+      xhr.onerror = () => reject(new Error(timeoutMessage(xhr.status, xhr.responseText) || '上传失败，请检查网络后重试'));
       xhr.send(file);
     });
   }
@@ -1951,58 +1970,77 @@ ${THEME_SWITCH_SCRIPT}
 
 async function handleUpload(req: Request): Promise<Response> {
   // 前端把文件本身作为请求体发过来，文件名/类型放在请求头里。
-  // 服务端把收到的内容流式转发到桶存储（预签名直传），不把整个文件读进内存，
-  // 大文件也不会撑爆实例；转发时顺便数一下字节数，超上限就中断。
+  // 服务端把收到的内容流式转发到桶存储（预签名直传），不把整个文件读进内存。
+  // 平台要求 60 秒内必须开始返回，否则客户端会收到 504。大文件先立刻写出流，
+  // 再边收边传到桶，并用换行心跳避免连接被当成空闲。
   const rawName = req.headers.get("x-file-name");
   if (!rawName || !req.body) {
     return Response.json({ error: "没有收到文件" }, { status: 400 });
   }
   const name = decodeURIComponent(rawName);
   const mime = req.headers.get("x-file-type") || "application/octet-stream";
-  const folderId = await resolveUploadFolder(req.headers.get("x-folder-id"), name);
   const declared = Number(req.headers.get("content-length") || 0);
   if (declared > MAX_FILE_SIZE) {
     return Response.json({ error: "文件超过 1GB 上限" }, { status: 413 });
   }
-  const id = newId();
-  let size = 0;
-  let tooLarge = false;
-  const counter = new TransformStream({
-    transform(chunk, controller) {
-      size += chunk.byteLength;
-      if (size > MAX_FILE_SIZE) {
-        tooLarge = true;
-        throw new Error("too-large");
+  const body = req.body;
+  const { readable, writable } = new TransformStream();
+  const writer = writable.getWriter();
+  const enc = new TextEncoder();
+  const writeText = (s: string) => writer.write(enc.encode(s));
+  void (async () => {
+    let tooLarge = false;
+    let id = "";
+    const beat = setInterval(() => { writeText("\n").catch(() => {}); }, 3000);
+    try {
+      await writeText("\n");
+      const folderId = await resolveUploadFolder(req.headers.get("x-folder-id"), name);
+      id = newId();
+      let size = 0;
+      const counter = new TransformStream({
+        transform(chunk, controller) {
+          size += chunk.byteLength;
+          if (size > MAX_FILE_SIZE) {
+            tooLarge = true;
+            throw new Error("too-large");
+          }
+          controller.enqueue(chunk);
+        },
+      });
+      const putUrl = s3.presign(id, { method: "PUT", expiresIn: 3600 });
+      const res = await fetch(putUrl, {
+        method: "PUT",
+        body: body.pipeThrough(counter),
+        headers: declared > 0 ? { "content-length": String(declared) } : undefined,
+        // @ts-ignore 流式请求体需要 duplex
+        duplex: "half",
+      });
+      if (!res.ok) throw new Error("bucket PUT failed: " + res.status);
+      if (!(await s3.file(id).exists())) {
+        throw new Error("object missing after PUT");
       }
-      controller.enqueue(chunk);
+      await sql`
+        INSERT INTO file_meta (id, name, mime, size, folder_id)
+        VALUES (${id}, ${name}, ${mime}, ${size}, ${folderId})
+      `;
+      await writeText(JSON.stringify({ id, url: "/f/" + id }));
+    } catch (e) {
+      if (id) try { await s3.delete(id); } catch {}
+      console.error(e);
+      const msg = tooLarge ? "文件超过 1GB 上限" : "文件保存失败，请重试";
+      try { await writeText(JSON.stringify({ error: msg })); } catch {}
+    } finally {
+      clearInterval(beat);
+      try { await writer.close(); } catch {}
+    }
+  })();
+  return new Response(readable, {
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-accel-buffering": "no",
     },
   });
-  try {
-    const putUrl = s3.presign(id, { method: "PUT", expiresIn: 3600 });
-    const res = await fetch(putUrl, {
-      method: "PUT",
-      body: req.body.pipeThrough(counter),
-      // 带上文件大小：有些存储端点不接受分块传输，会直接断开连接
-      headers: declared > 0 ? { "content-length": String(declared) } : undefined,
-      // @ts-ignore 流式请求体需要 duplex
-      duplex: "half",
-    });
-    if (!res.ok) throw new Error("bucket PUT failed: " + res.status);
-  } catch (e) {
-    try { await s3.delete(id); } catch {}
-    if (tooLarge) return Response.json({ error: "文件超过 1GB 上限" }, { status: 413 });
-    console.error(e);
-    return Response.json({ error: "文件保存失败，请重试" }, { status: 500 });
-  }
-  // 存完确认一次真的在桶里，避免悄悄丢文件
-  if (!(await s3.file(id).exists())) {
-    return Response.json({ error: "文件保存失败，请重试" }, { status: 500 });
-  }
-  await sql`
-    INSERT INTO file_meta (id, name, mime, size, folder_id)
-    VALUES (${id}, ${name}, ${mime}, ${size}, ${folderId})
-  `;
-  return Response.json({ id, url: "/f/" + id });
 }
 
 // 直传桶：浏览器先向服务器要一张临时通行证（预签名链接），然后把文件直接传进桶，
@@ -2377,7 +2415,8 @@ Bun.serve({
   hostname: "0.0.0.0",
   // 免费档闲置后数据库会休眠，首次查询可能要等十几秒唤醒，
   // 默认 10 秒超时会把请求掐掉（线上 502 的原因），放宽到 120 秒。
-  idleTimeout: 120,
+  // 大文件经服务器转发时连接会持续几分钟，避免被当成空闲断开
+  idleTimeout: 255,
   // Bun 默认只接受 128MB 以内的请求体，放宽到 1GB 上限
   maxRequestBodySize: MAX_FILE_SIZE + 1024 * 1024,
   async fetch(req) {
