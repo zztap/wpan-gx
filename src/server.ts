@@ -91,7 +91,19 @@ function adminCookie(req: Request, token: string, maxAge: number): string {
   return `fs_admin=${token}; ${cookieSuffix(req)}; Max-Age=${maxAge}`;
 }
 function unlockCookie(req: Request, id: string, token: string): string {
-  return `fs_unlock_${id}=${token}; ${cookieSuffix(req)}; Max-Age=86400`;
+  // 会话 cookie：关掉浏览器或换无痕后需要重新输入文件密码；同一次访问里预览/下载仍可用
+  return `fs_unlock_${id}=${token}; ${cookieSuffix(req)}`;
+}
+function isFileUnlocked(req: Request, id: string, password: string | null): boolean {
+  if (!password) return true;
+  return parseCookie(req, `fs_unlock_${id}`) === unlockToken(id, password);
+}
+function passwordedDownloadHeaders(): Record<string, string> {
+  return {
+    "cache-control": "private, no-store, no-cache, must-revalidate",
+    "pragma": "no-cache",
+    vary: "Cookie",
+  };
 }
 function parseCookie(req: Request, name: string): string | null {
   const m = (req.headers.get("cookie") ?? "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
@@ -1090,7 +1102,64 @@ const THEME_SWITCH_SCRIPT = `<script>
 })();
 </script>`;
 
+const BRAND_MARK_HTML = `<span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 100 100" fill="none">
+            <rect x="3" y="3" width="94" height="94" rx="22" stroke="#10B981" stroke-width="5"/>
+            <path d="M50 14L80 25C80 50 70 72 50 86C30 72 20 50 20 25L50 14Z" fill="#10B981"/>
+            <path d="M30 44h16l5 5h19v26H30V44z" fill="#064E3B" opacity="0.85"/>
+            <path d="M32 48h36v20H32z" fill="#047857"/>
+            <path d="M36 54h16v2.8H36z" fill="#A7F3D0"/>
+            <path d="M36 60h28v2.8H36z" fill="#ECFDF5"/>
+            <circle cx="62" cy="42" r="5" fill="#F59E0B"/>
+          </svg>
+        </span>`;
 
+const SUBPAGE_CHROME_CSS = `
+  body { display: block; padding: 0; min-height: 100vh; }
+  html[data-theme="light"] body::before { display: none; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px 20px 64px; }
+  .win { margin: 8px auto 0; }
+  a.brand { text-decoration: none; color: inherit; }
+  @media (max-width: 640px) {
+    .wrap { padding: 12px 14px 48px; max-width: 100%; }
+    body { overflow-x: hidden; }
+  }
+`;
+
+function siteNavHtml(req: Request, kind: "home" | "sub" = "sub"): string {
+  const csrf = getCsrfToken(req).token;
+  const authed = isAuthed(req);
+  const setupMode = !adminPwHash;
+  let authAction: string;
+  if (authed) {
+    authAction = `<span class="authed-badge">已登录</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="auth-btn" type="submit">退出</button></form>`;
+  } else if (setupMode) {
+    authAction = kind === "home"
+      ? `<button type="button" class="auth-btn primary" id="setup-btn">设置密码</button>`
+      : `<a class="auth-btn primary" href="/">设置密码</a>`;
+  } else {
+    authAction = kind === "home"
+      ? `<button type="button" class="auth-btn primary" id="login-btn">登录</button>`
+      : `<a class="auth-btn primary" href="/?login=1">登录</a>`;
+  }
+  const brandTag = kind === "home" ? "div" : "a";
+  const brandAttr = kind === "home" ? ' class="brand"' : ' class="brand" href="/"';
+  return `<header class="site-nav">
+    <div class="nav-inner">
+      <${brandTag}${brandAttr}>
+        ${BRAND_MARK_HTML}
+        <div class="brand-text">
+          <h1 class="logo">文件分享站</h1>
+          <span class="sub-logo">WPAN-GX</span>
+        </div>
+      </${brandTag}>
+      <div class="nav-actions">
+        ${THEME_SWITCH_HTML}
+        ${authAction}
+      </div>
+    </div>
+  </header>`;
+}
 
 type FileRow = { id: string; name: string; mime: string; size: number; created_at: string; password: string | null; folder_id: string | null };
 
@@ -1156,7 +1225,7 @@ async function renderHome(req: Request): Promise<Response> {
         </div>
         <div class="actions">
           <button type="button" class="btn primary" onclick="copyLink('${f.id}')">复制链接</button>
-          <a class="btn" href="/f/${f.id}?dl=1">下载</a>
+          <a class="btn" href="/f/${f.id}${f.password ? "" : "?dl=1"}">下载</a>
           <button type="button" class="btn more-btn manage-only" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" data-act="more">
             <span class="more-dots" aria-hidden="true">⋯</span>
           </button>
@@ -1197,35 +1266,7 @@ ${HEADER_CSS}
 </head>
 <body class="${authed ? "is-authed" : "is-guest"}${setupMode ? " needs-setup" : ""}">
 <div class="wrap">
-  <header class="site-nav">
-    <div class="nav-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 100 100" fill="none">
-            <rect x="3" y="3" width="94" height="94" rx="22" stroke="#10B981" stroke-width="5"/>
-            <path d="M50 14L80 25C80 50 70 72 50 86C30 72 20 50 20 25L50 14Z" fill="#10B981"/>
-            <path d="M30 44h16l5 5h19v26H30V44z" fill="#064E3B" opacity="0.85"/>
-            <path d="M32 48h36v20H32z" fill="#047857"/>
-            <path d="M36 54h16v2.8H36z" fill="#A7F3D0"/>
-            <path d="M36 60h28v2.8H36z" fill="#ECFDF5"/>
-            <circle cx="62" cy="42" r="5" fill="#F59E0B"/>
-          </svg>
-        </span>
-        <div class="brand-text">
-          <h1 class="logo">文件分享站</h1>
-          <span class="sub-logo">WPAN-GX</span>
-        </div>
-      </div>
-      <div class="nav-actions">
-        ${THEME_SWITCH_HTML}
-        ${authed
-          ? `<span class="authed-badge">已登录</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="auth-btn" type="submit">退出</button></form>`
-          : setupMode
-            ? `<button type="button" class="auth-btn primary" id="setup-btn">设置密码</button>`
-            : `<button type="button" class="auth-btn primary" id="login-btn">登录</button>`}
-      </div>
-    </div>
-  </header>
+  ${siteNavHtml(req, "home")}
 
   <section class="hero" id="heroCard">
     <div class="hero-dots" aria-hidden="true"></div>
@@ -2885,12 +2926,15 @@ ${THEME_BOOT_SCRIPT}
 <style>
 ${THEME_CSS}
 ${SHELL_CSS}
+${HEADER_CSS}
+${SUBPAGE_CHROME_CSS}
   .body { text-align: center; }
   .fname { font-size: 13px; margin-bottom: 20px; }
 </style>
 </head>
-<body>
-<div class="page-bar">${THEME_SWITCH_HTML}</div>
+<body class="${isAuthed(req) ? "is-authed" : "is-guest"}">
+<div class="wrap">
+${siteNavHtml(req, "sub")}
 <div class="win">
   <div class="body">
     <div class="big">这个文件有密码</div>
@@ -2902,6 +2946,7 @@ ${SHELL_CSS}
     </form>
     <div class="err">${wrong ? "密码不对，请再试一次" : ""}</div>
   </div>
+</div>
 </div>
 ${THEME_SWITCH_SCRIPT}
 </body>
@@ -2970,7 +3015,7 @@ async function handleSetFilePassword(id: string, req: Request): Promise<Response
   return Response.json({ ok: true });
 }
 
-// 输对密码后给浏览器发一张通行证（cookie），之后下载/预览就不再拦
+// 输对密码后给浏览器发一张通行证（会话 cookie），同一浏览器会话内预览/下载不再拦；新会话或无痕需要重新输入
 async function handleUnlock(id: string, req: Request): Promise<Response> {
   const rows = (await sql`SELECT name, password FROM file_meta WHERE id = ${id}`) as { name: string; password: string | null }[];
   if (rows.length === 0) return renderNoticePage(req, "文件不存在", "没有找到这个文件", "链接可能已失效，或文件已被删除。", 404);
@@ -3027,6 +3072,8 @@ ${THEME_BOOT_SCRIPT}
 <style>
 ${THEME_CSS}
 ${SHELL_CSS}
+${HEADER_CSS}
+${SUBPAGE_CHROME_CSS}
   .win { --win-w: 880px; }
   .fname { color: var(--text); font-size: 16px; font-weight: 600; word-break: break-all; margin-bottom: 4px; }
   .fsub { font-size: 13px; margin-bottom: 16px; }
@@ -3043,8 +3090,9 @@ ${SHELL_CSS}
   .foot { text-align: center; font-size: 12px; margin-top: 14px; }
 </style>
 </head>
-<body>
-<div class="page-bar">${THEME_SWITCH_HTML}</div>
+<body class="${isAuthed(req) ? "is-authed" : "is-guest"}">
+<div class="wrap">
+${siteNavHtml(req, "sub")}
 <div class="win">
   <div class="body">
     <div class="fname">${esc(f.name)}</div>
@@ -3053,6 +3101,7 @@ ${SHELL_CSS}
     <a class="dl" href="/f/${id}?dl=1">下载文件</a>
     <div class="foot">由文件分享站提供 · 知道链接的人都能打开</div>
   </div>
+</div>
 </div>
 ${THEME_SWITCH_SCRIPT}
 </body>
@@ -3070,14 +3119,10 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
   }[];
   if (rows.length === 0) return renderNoticePage(req, "文件不存在", "没有找到这个文件", "链接可能已失效，或文件已被删除。", 404);
   const f = rows[0]!;
-  // 有密码的文件：先看浏览器有没有解锁通行证，没有就先让输密码
-  if (f.password) {
-    const cookie = req.headers.get("cookie") ?? "";
-    const token = cookie.match(new RegExp(`fs_unlock_${id}=([a-f0-9]+)`))?.[1];
-    if (token !== unlockToken(id, f.password)) {
-      if (inline) return new Response("需要密码", { status: 401 });
-      return renderPasswordPage(id, f.name, req);
-    }
+  // 有密码的文件：页面和文件字节都要验本文件的解锁会话 cookie；管理员登录不能代替文件密码
+  if (!isFileUnlocked(req, id, f.password)) {
+    if (inline) return new Response("需要密码", { status: 401, headers: { "cache-control": "no-store" } });
+    return renderPasswordPage(id, f.name, req);
   }
   const obj = s3.file(id);
   if (!(await obj.exists())) return renderNoticePage(req, "文件不存在", "没有找到这个文件", "链接可能已失效，或文件已被删除。", 404);
@@ -3108,6 +3153,7 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
         "content-range": `bytes ${start}-${end}/${total}`,
         "accept-ranges": "bytes",
         "content-disposition": disposition,
+        ...(f.password ? passwordedDownloadHeaders() : {}),
       },
     });
   }
@@ -3118,6 +3164,7 @@ async function handleDownload(id: string, req: Request, inline: boolean): Promis
       "content-length": String(total),
       "accept-ranges": "bytes",
       "content-disposition": disposition,
+      ...(f.password ? passwordedDownloadHeaders() : {}),
     },
   });
 }
