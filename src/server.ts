@@ -1166,7 +1166,11 @@ ${HEADER_CSS}
     </div>
     <div class="upload-target">
       <span class="lbl" id="upload-target-label">上传后归入</span>
-      <select id="upload-folder" aria-labelledby="upload-target-label"></select>
+      <select id="upload-folder" aria-labelledby="upload-target-label">
+        <option value="auto" selected>自动（按扩展名）</option>
+        <option value="uncat">未分类</option>
+        ${folders.map((f) => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join("")}
+      </select>
       <span class="map-hint">doc / pdf → 文档 · mp4 → 视频 · htm / png → 截图 · 其他 → 未分类</span>
     </div>
   </div>
@@ -1446,7 +1450,7 @@ ${HEADER_CSS}
     else openLoginModal();
   }
   function lastJson(text) {
-    const lines = String(text || "").trim().split(/\n+/).filter(Boolean);
+    const lines = String(text || "").trim().split(/\\n+/).filter(Boolean);
     for (let i = lines.length - 1; i >= 0; i--) {
       try { return JSON.parse(lines[i]); } catch {}
     }
