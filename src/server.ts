@@ -3,6 +3,7 @@
 // 上传生成分享链接，别人点开就能下载。
 import { SQL } from "bun";
 import service from "./service.ts";
+import { buildCompleteMultipartXml, isAlreadyCompletedUpload, normalizeEtag, s3ErrorCode, xmlFirst, xmlParts } from "./s3-xml.ts";
 
 const { db, store } = service.load();
 const sql = new SQL({ url: db.url, max: 1, idleTimeout: 10, prepare: false });
@@ -1827,7 +1828,7 @@ ${HEADER_CSS}
         ok++;
       } catch (err) {
         if (err && err.paused) {
-          item.setStatus('已暂停');
+          item.setStatus((err.message && err.message !== '已暂停') ? err.message : '已暂停');
           item.setMode('paused');
           wirePausedItem(item, file, findResume(file));
           paused++;
@@ -1856,7 +1857,7 @@ ${HEADER_CSS}
         setTimeout(function () { location.reload(); }, 800);
       }).catch(function (err) {
         if (err && err.paused) {
-          item.setStatus('已暂停');
+          item.setStatus((err.message && err.message !== '已暂停') ? err.message : '已暂停');
           item.setMode('paused');
           wirePausedItem(item, file, findResume(file));
         } else if (err && err.cancelled) {
@@ -1966,7 +1967,7 @@ ${HEADER_CSS}
     if (resume && resume.id && resume.uploadId) {
       id = resume.id;
       uploadId = resume.uploadId;
-      doneParts = doneEntries(resume.done).filter(function (d) { return d.etag; });
+      doneParts = doneEntries(resume.done);
     } else if (resume && resume.id && !resume.uploadId) {
       abortServer(resume.id, resume.parts);
     }
@@ -2081,16 +2082,26 @@ ${HEADER_CSS}
       if (ctrl.cancelled) throw Object.assign(new Error('已取消'), { cancelled: true, fatal: true });
       if (ctrl.paused) throw Object.assign(new Error('已暂停'), { paused: true, fatal: true });
       if (onProgress) onProgress(99);
-      const fin = await api('/upload-multipart-complete', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: id, uploadId: uploadId, name: file.name, type: file.type || 'application/octet-stream', size: file.size, folder_id: folder_id }),
-      });
-      if (!fin.ok) {
-        const msg = await readApiError(fin, '文件合并失败');
-        if (fin.status === 401) onAuthFail(msg);
+      let lastMsg = '文件还差最后一步，请点续传再试';
+      let finished = false;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        if (ctrl.cancelled) throw Object.assign(new Error('已取消'), { cancelled: true, fatal: true });
+        if (ctrl.paused) throw Object.assign(new Error('已暂停'), { paused: true, fatal: true });
+        const fin = await api('/upload-multipart-complete', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: id, uploadId: uploadId, name: file.name, type: file.type || 'application/octet-stream', size: file.size, folder_id: folder_id }),
+        });
+        if (fin.ok) { finished = true; break; }
+        lastMsg = await readApiError(fin, lastMsg);
+        if (fin.status === 401) { onAuthFail(lastMsg); break; }
+        var missing = /还缺分片/.test(lastMsg);
+        if (missing && attempt >= 2) break;
+        if (attempt < 3) await sleep(500 * attempt);
+      }
+      if (!finished) {
         persist('paused');
-        throw Object.assign(new Error(msg || '文件合并失败，已暂停，可点续传继续'), { paused: true, fatal: true });
+        throw Object.assign(new Error(lastMsg || '文件还差最后一步，请点续传再试'), { paused: true, fatal: true });
       }
       if (onProgress) onProgress(100);
       removeResume(fileMeta(file));
@@ -2212,7 +2223,7 @@ ${HEADER_CSS}
             setTimeout(function () { location.reload(); }, 800);
           }).catch(function (err) {
             if (err && err.paused) {
-              item.setStatus('已暂停');
+              item.setStatus((err.message && err.message !== '已暂停') ? err.message : '已暂停');
               item.setMode('paused');
               wirePausedItem(item, f, findResume(f) || job);
             } else if (err && err.cancelled) {
@@ -3027,31 +3038,6 @@ async function s3Xml(call: {
   });
   return { status: res.status, text: await res.text() };
 }
-function xmlUnescape(s: string): string {
-  return s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-}
-function xmlFirst(xml: string, tag: string): string | null {
-  const m = xml.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, "i"));
-  return m ? xmlUnescape(m[1]!.trim()) : null;
-}
-function xmlEscape(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function normalizeEtag(etag: string): string {
-  return `"${etag.trim().replace(/^"+|"+$/g, "")}"`;
-}
-function xmlParts(xml: string): { part: number; etag: string }[] {
-  const out: { part: number; etag: string }[] = [];
-  const re = /<Part>([\s\S]*?)<\/Part>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml))) {
-    const block = m[1] || "";
-    const part = Number(xmlFirst(block, "PartNumber"));
-    const etag = xmlFirst(block, "ETag");
-    if (Number.isInteger(part) && part > 0 && etag) out.push({ part, etag: normalizeEtag(etag) });
-  }
-  return out;
-}
 function isS3UploadId(s: string): boolean {
   return s.length >= 8 && s.length <= 2048 && !/[\x00-\x1f]/.test(s);
 }
@@ -3076,7 +3062,9 @@ async function listMultipartParts(key: string, uploadId: string): Promise<{ part
     const query: Record<string, string> = { uploadId };
     if (marker) query["part-number-marker"] = marker;
     const res = await s3Xml({ method: "GET", key, query, body: null, unsigned: true });
-    if (res.status >= 300) throw new Error("ListParts failed: " + res.status + " " + res.text.slice(0, 300));
+    if (res.status >= 300) {
+      throw Object.assign(new Error("ListParts failed: " + res.status + " " + (s3ErrorCode(res.text) || res.text.slice(0, 200))), { status: res.status, text: res.text, code: s3ErrorCode(res.text) });
+    }
     all.push(...xmlParts(res.text));
     const truncated = (xmlFirst(res.text, "IsTruncated") || "").toLowerCase() === "true";
     if (!truncated) break;
@@ -3088,11 +3076,7 @@ async function listMultipartParts(key: string, uploadId: string): Promise<{ part
   return [...byPart.entries()].sort((a, b) => a[0] - b[0]).map(([part, etag]) => ({ part, etag }));
 }
 async function completeMultipartUpload(key: string, uploadId: string, parts: { part: number; etag: string }[]): Promise<void> {
-  const sorted = parts.slice().sort((a, b) => a.part - b.part);
-  const xml =
-    "<CompleteMultipartUpload>" +
-    sorted.map((p) => `<Part><PartNumber>${p.part}</PartNumber><ETag>${xmlEscape(normalizeEtag(p.etag))}</ETag></Part>`).join("") +
-    "</CompleteMultipartUpload>";
+  const xml = buildCompleteMultipartXml(parts);
   const res = await s3Xml({
     method: "POST",
     key,
@@ -3100,7 +3084,10 @@ async function completeMultipartUpload(key: string, uploadId: string, parts: { p
     headers: { "content-type": "application/xml" },
     body: xml,
   });
-  if (res.status >= 300) throw new Error("CompleteMultipartUpload failed: " + res.status + " " + res.text.slice(0, 400));
+  if (res.status >= 300) {
+    const code = s3ErrorCode(res.text) || "error";
+    throw Object.assign(new Error("CompleteMultipartUpload failed: " + res.status + " " + code + " " + res.text.slice(0, 400)), { status: res.status, code, text: res.text });
+  }
 }
 async function abortMultipartUpload(key: string, uploadId: string): Promise<void> {
   const res = await s3Xml({
@@ -3280,6 +3267,29 @@ async function handleMultipartUrls(req: Request): Promise<Response> {
   return Response.json({ urls, listed });
 }
 
+async function waitObjectExists(key: string, attempts = 5, delayMs = 200): Promise<boolean> {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      if (await s3.file(key).exists()) return true;
+    } catch {}
+    if (i + 1 < attempts) await new Promise((r) => setTimeout(r, delayMs * (i + 1)));
+  }
+  return false;
+}
+
+async function registerUploadedFile(id: string, name: string, type: string, size: number, folder_id: string | null | undefined): Promise<Response | null> {
+  if (!(await waitObjectExists(id))) return null;
+  const obj = s3.file(id);
+  const storedSize = obj.size > 0 ? obj.size : size;
+  const folderId = await resolveUploadFolder(folder_id, name);
+  await sql`
+    INSERT INTO file_meta (id, name, mime, size, folder_id)
+    VALUES (${id}, ${name}, ${type || "application/octet-stream"}, ${storedSize}, ${folderId})
+    ON CONFLICT (id) DO NOTHING
+  `;
+  return Response.json({ id, url: `/f/${id}` });
+}
+
 async function handleMultipartComplete(req: Request): Promise<Response> {
   const body = (await req.json()) as { id?: string; uploadId?: string; name?: string; type?: string; size?: number; folder_id?: string | null };
   const id = (body.id ?? "").trim();
@@ -3290,32 +3300,50 @@ async function handleMultipartComplete(req: Request): Promise<Response> {
     return Response.json({ error: "缺少文件信息" }, { status: 400 });
   }
   if (size > MAX_FILE_SIZE) return Response.json({ error: "文件超过 1GB 上限" }, { status: 413 });
+  const type = body.type || "application/octet-stream";
+  // 分片已经合并、但浏览器没收到成功响应时，再点续传会走到这里。
+  // 这时 ListParts / Complete 可能报 NoSuchUpload，不能再当成失败。
+  const existing = (await sql`SELECT id FROM file_meta WHERE id = ${id}`) as { id: string }[];
+  if (existing.length) return Response.json({ id, url: `/f/${id}` });
   const expected = Math.max(1, Math.ceil(size / MULTIPART_PART_SIZE));
   let listed: { part: number; etag: string }[] = [];
   try {
     listed = await listMultipartParts(id, uploadId);
   } catch (e) {
+    const err = e as { status?: number; text?: string };
+    const registered = await registerUploadedFile(id, name, type, size, body.folder_id);
+    if (registered) return registered;
     console.error(e);
+    if (err && isAlreadyCompletedUpload(Number(err.status || 0), String(err.text || ""))) {
+      return Response.json({ error: "文件还没传完，请稍后再点续传" }, { status: 400 });
+    }
     return Response.json({ error: "还不能合并文件，请点续传再试" }, { status: 400 });
   }
   const have = new Set(listed.map((p) => p.part));
+  let missing = false;
   for (let i = 1; i <= expected; i++) {
-    if (!have.has(i)) {
-      return Response.json({ error: `还缺分片（已传 ${listed.length}/${expected}），请续传` }, { status: 400 });
-    }
+    if (!have.has(i)) { missing = true; break; }
+  }
+  if (missing) {
+    const registered = await registerUploadedFile(id, name, type, size, body.folder_id);
+    if (registered) return registered;
+    return Response.json({ error: `还缺分片（已传 ${listed.length}/${expected}），请续传` }, { status: 400 });
   }
   try {
     await completeMultipartUpload(id, uploadId, listed.filter((p) => p.part <= expected));
   } catch (e) {
+    const err = e as { status?: number; text?: string };
+    const registered = await registerUploadedFile(id, name, type, size, body.folder_id);
+    if (registered) return registered;
     console.error(e);
+    if (err && isAlreadyCompletedUpload(Number(err.status || 0), String(err.text || ""))) {
+      return Response.json({ error: "文件还没传完，请稍后再点续传" }, { status: 400 });
+    }
     return Response.json({ error: "文件合并失败，请点续传再试" }, { status: 500 });
   }
-  const obj = s3.file(id);
-  if (!(await obj.exists())) return Response.json({ error: "文件还没传完" }, { status: 400 });
-  const storedSize = obj.size > 0 ? obj.size : size;
-  const folderId = await resolveUploadFolder(body.folder_id, name);
-  await sql`INSERT INTO file_meta (id, name, mime, size, folder_id) VALUES (${id}, ${name}, ${body.type || "application/octet-stream"}, ${storedSize}, ${folderId})`;
-  return Response.json({ id, url: `/f/${id}` });
+  const registered = await registerUploadedFile(id, name, type, size, body.folder_id);
+  if (registered) return registered;
+  return Response.json({ error: "文件还没传完，请稍后再点续传" }, { status: 400 });
 }
 
 async function handleMultipartAbort(req: Request): Promise<Response> {
